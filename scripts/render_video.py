@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Pass 3: deterministic Playwright renderer 1080x1920.
+render_video.py <video_dir> [--fps 30] [--dump-frames] [--out file.mp4]
+render_video.py <video_dir> --check-only --multi-sample --strict-spatial --timeout 45
+Writes <video_dir>/out.mp4, thumbnail.png; check mode writes qa stills + qa_sheet.png."""
+import argparse, functools, http.server, json, subprocess, sys, threading
+from pathlib import Path
+
+W,H = 1080,1920
+FLAGS = ["--use-gl=angle","--use-angle=swiftshader-webgl","--enable-webgl",
+         "--ignore-gpu-blocklist","--enable-unsafe-swiftshader","--no-sandbox"]
+
+def serve(root):
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1",0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+def open_page(pw, base, vdir_name, timeout):
+    browser = pw.chromium.launch(args=FLAGS)
+    page = browser.new_page(viewport={"width":W,"height":H}, device_scale_factor=1)
+    errors = []
+    page.on("console", lambda m: errors.append(m.text) if m.type=="error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("requestfailed", lambda r: errors.append("reqfail "+r.url))
+    page.goto(f"{base}/{vdir_name}/scene.html", timeout=timeout*1000)
+    page.evaluate("document.fonts.ready.then(()=>true)")
+    page.wait_for_function("window.sceneReady===true", timeout=timeout*1000)
+    bad = page.evaluate("""[...document.images].filter(i=>!(i.complete&&i.naturalWidth>0)).map(i=>i.src)""")
+    if bad: errors.append("broken images: "+",".join(bad))
+    return browser, page, errors
+
+def main():
+    ap=argparse.ArgumentParser(); ap.add_argument("video_dir")
+    ap.add_argument("--fps",type=int); ap.add_argument("--out")
+    ap.add_argument("--dump-frames",action="store_true")
+    ap.add_argument("--check-only",action="store_true")
+    ap.add_argument("--multi-sample",action="store_true")
+    ap.add_argument("--strict-spatial",action="store_true")
+    ap.add_argument("--timeout",type=int,default=45)
+    a=ap.parse_args()
+    vdir=Path(a.video_dir).resolve(); root=vdir.parent.parent  # repo root (fonts/ relative)
+    tl=json.loads((vdir/"timeline.json").read_text(encoding="utf-8"))
+    script=json.loads((vdir/"script.json").read_text(encoding="utf-8"))
+    fps=a.fps or tl.get("fps",30); total=tl["total_duration"]
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("ERROR: playwright not installed (CI installs it)"); return 1
+    srv,base=serve(root)
+    rel=str(vdir.relative_to(root))
+    with sync_playwright() as pw:
+        browser,page,errors=open_page(pw,base,rel,a.timeout)
+        page.evaluate("(tl)=>window.initTimeline(tl)", tl)
+        page.wait_for_function("window.sceneReady===true", timeout=a.timeout*1000)
+        diag=page.evaluate("window.getStageDiagnostics ? window.getStageDiagnostics() : null")
+        print("diagnostics:",json.dumps(diag)[:400])
+        if a.check_only:
+            qa=vdir/"_qa"; qa.mkdir(exist_ok=True); shots=[]
+            for sc in tl["scenes"]:
+                times=[sc["start"]+0.05,(sc["start"]+sc["end"])/2,sc["end"]-0.05] if a.multi_sample else [(sc["start"]+sc["end"])/2]
+                for k,t in enumerate(times):
+                    page.evaluate("(t)=>window.setTime(t)",round(t,3))
+                    p=qa/f"{sc['id']}_{k}.png"; page.screenshot(path=str(p))
+                    shots.append((sc["id"],t,p))
+            from PIL import Image, ImageDraw
+            cols=3; tw,th=270,480
+            rows=(len(shots)+cols-1)//cols
+            sheet=Image.new("RGB",(cols*tw,rows*(th+28)),(20,20,20)); d=ImageDraw.Draw(sheet)
+            for i,(sid,t,p) in enumerate(shots):
+                im=Image.open(p).resize((tw,th)); x,y=(i%cols)*tw,(i//cols)*(th+28)
+                sheet.paste(im,(x,y+28)); d.text((x+6,y+6),f"{sid} t={t:.2f}",fill=(255,255,0))
+            sheet.save(vdir/"qa_sheet.png")
+            browser.close(); srv.shutdown()
+            if errors: print("CHECK FAIL:",errors[:5]); return 1
+            print(f"CHECK OK shots={len(shots)} qa_sheet.png"); return 0
+        out=Path(a.out) if a.out else vdir/"out.mp4"
+        master=vdir/"_audio"/"master.wav"
+        nframes=int(total*fps)
+        if a.dump_frames:
+            fd=vdir/"_frames"; fd.mkdir(exist_ok=True)
+            for i in range(nframes):
+                page.evaluate("(t)=>window.setTime(t)",i/fps)
+                page.screenshot(path=str(fd/f"{i:05d}.png"))
+            src=["-framerate",str(fps),"-i",str(fd/"%05d.png")]
+            proc=None
+        else:
+            cmd=["ffmpeg","-y","-f","image2pipe","-framerate",str(fps),"-i","-",
+                 "-i",str(master),"-c:v","libx264","-pix_fmt","yuv420p","-crf","18",
+                 "-preset","medium","-c:a","aac","-b:a","192k","-shortest",
+                 "-movflags","+faststart",str(out)]
+            proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+            src=None
+        thumb_t=float(script.get("thumb_time",min(0.8,total/2)))
+        for i in range(nframes):
+            t=i/fps; page.evaluate("(t)=>window.setTime(t)",t)
+            png=page.screenshot(type="png")
+            if abs(t-thumb_t)<1/(2*fps): (vdir/"thumbnail.png").write_bytes(png)
+            if proc: proc.stdin.write(png)
+        browser.close(); srv.shutdown()
+        if proc:
+            proc.stdin.close(); err=proc.stderr.read().decode(errors="replace")
+            if proc.wait(): print(err[-2500:]); return 1
+        else:
+            r=subprocess.run(["ffmpeg","-y",*src,"-i",str(master),"-c:v","libx264",
+                "-pix_fmt","yuv420p","-crf","18","-preset","medium","-c:a","aac",
+                "-b:a","192k","-shortest","-movflags","+faststart",str(out)],
+                capture_output=True,text=True)
+            if r.returncode: print(r.stderr[-2500:]); return 1
+        if errors: print("WARNING console errors:",errors[:5])
+        print(f"RENDER OK {out} frames={nframes} fps={fps} dur={total}")
+        return 0
+
+if __name__=="__main__": sys.exit(main())
