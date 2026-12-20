@@ -1,0 +1,211 @@
+name: Shorts
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "create | rerender | redo-audio"
+        required: false
+        default: "create"
+        type: string
+      video_dir:
+        description: "Existing folder under videos/ (rerender/redo-audio)"
+        required: false
+        type: string
+      issue_number:
+        description: "Issue number (optional)"
+        required: false
+        type: string
+      fps:
+        description: "30 | 60"
+        required: false
+        default: "30"
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  shorts:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.sender.login == 'ohadiyy' &&
+       github.event.issue.user.login == 'ohadiyy' &&
+       (startsWith(github.event.comment.body, '/oc ') ||
+        github.event.comment.body == '/oc' ||
+        startsWith(github.event.comment.body, '/opencode ') ||
+        github.event.comment.body == '/opencode'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/pip
+            fonts/*.woff2
+          key: shortstudio-tools-${{ runner.os }}-v1
+      - name: Install ffmpeg, python deps, Playwright, OpenCode, fonts
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install numpy scipy pillow edge-tts playwright
+          playwright install chromium
+          playwright install-deps chromium
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          python fonts/download_fonts.py || true
+      - name: Build video, QA, open PR
+        id: build
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ',') }}
+          MODE: ${{ inputs.mode || 'create' }}
+          VIDEO_DIR: ${{ inputs.video_dir }}
+          FPS: ${{ inputs.fps || '30' }}
+        run: |
+          set -o pipefail
+          main() {
+            set -euo pipefail
+            PRIMARY_MODEL="nvidia/nemotron-3-ultra-550b-a55b"
+            FALLBACK_MODEL="nvidia/nemotron-3.5-super-vl-120b-a12b"
+            API="https://integrate.api.nvidia.com/v1"
+            [ -n "${NVIDIA_API_KEY:-}" ] || { echo "NVIDIA_API_KEY secret missing"; return 1; }
+            echo "NVIDIA_API_KEY length: ${#NVIDIA_API_KEY}"
+            probe() {
+              curl -s -o /tmp/probe.json -w '%{http_code}' -H "Authorization: Bearer $NVIDIA_API_KEY" \
+                -H 'Content-Type: application/json' "$API/chat/completions" \
+                -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"OK\"}],\"max_tokens\":1}"
+            }
+            MODEL="$PRIMARY_MODEL"
+            if [ "$(probe "$PRIMARY_MODEL")" != "200" ]; then
+              echo "Primary unavailable, probing fallback/critic $FALLBACK_MODEL"
+              [ "$(probe "$FALLBACK_MODEL")" = "200" ] || { echo "Both models unavailable"; return 1; }
+              MODEL="$FALLBACK_MODEL"
+            fi
+            echo "Using model: $MODEL labels=${ISSUE_LABELS:-none} mode=$MODE"
+            cp opencode.json /tmp/opencode.json.orig
+            trap 'cp /tmp/opencode.json.orig opencode.json' EXIT
+            MODEL_ID="$MODEL" python3 - <<'PY'
+          import json, os
+          cfg = json.load(open("opencode.json"))
+          cfg["model"] = "nvidia/" + os.environ["MODEL_ID"]
+          labels = [s.strip() for s in os.environ.get("ISSUE_LABELS","").split(",")]
+          cfg["mcp"]["polyfork"]["enabled"] = "polyfork" in labels
+          print("polyfork MCP enabled:", cfg["mcp"]["polyfork"]["enabled"])
+          json.dump(cfg, open("opencode.json","w"), indent=2)
+          PY
+            BRANCH="oc/short-${ISSUE_NUMBER:-manual}-${GITHUB_RUN_ID}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -b "$BRANCH"
+            run_oc() {
+              local auto=""
+              opencode run --help 2>&1 | grep -q -- '--auto' && auto="--auto"
+              opencode run $auto "$(cat "$1")"
+            }
+            if [ "$MODE" = "create" ]; then
+              {
+                echo "Read SHORTS_GUIDE.md and DESIGN_PLAYBOOK.md first and follow them exactly."
+                echo "Create exactly one new video in videos/${ISSUE_NUMBER:-0}-<slug>/ (kebab-case slug)."
+                echo "Copy templates/2d_starter.html as scene.html unless the Issue needs 3D (then 3d_starter.html)."
+                echo "Labels: ${ISSUE_LABELS:-none}. Polyfork ONLY with polyfork label; commons/media fetchers ONLY with those labels."
+                echo "Write script.json, scene.html, meta.json, publish_pack.md. Never touch workflows/scripts/templates/fonts/guides."
+                echo "--- REQUEST ---"
+                printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY"
+              } > /tmp/prompt.txt
+              run_oc /tmp/prompt.txt || true
+              VDIR=$(git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#' | sort -u | head -1)
+              [ -n "$VDIR" ] && [ -f "$VDIR/script.json" ] || { echo "OpenCode created no video"; return 1; }
+            else
+              VDIR="videos/$VIDEO_DIR"
+              [ -f "$VDIR/script.json" ] || { echo "video_dir not found: $VDIR"; return 1; }
+            fi
+            echo "Video dir: $VDIR"
+            echo "video_dir=$VDIR" >> "$GITHUB_OUTPUT"
+            case ",${ISSUE_LABELS:-}," in
+              *,commons,*) python scripts/fetch_commons.py --slug "$(basename "$VDIR")" --query "$ISSUE_TITLE" --count 4 || true ;;
+            esac
+            case ",${ISSUE_LABELS:-}," in
+              *,media,*) python scripts/fetch_media.py --source commons --slug "$(basename "$VDIR")" --query "$ISSUE_TITLE" --count 4 || true ;;
+            esac
+            round=0
+            while true; do
+              python scripts/tts_engine.py "$VDIR" > /tmp/tts.log 2>&1 || true
+              python scripts/audio_synth.py "$VDIR" > /tmp/audio.log 2>&1 || true
+              python scripts/render_video.py "$VDIR" --check-only --multi-sample \
+                --strict-spatial --timeout 45 > /tmp/check.log 2>&1 || true
+              set +e
+              python scripts/visual_qa.py "$VDIR" --critic --fail-on-critic \
+                --prompt "$(cat /tmp/prompt.txt 2>/dev/null || echo "$ISSUE_TITLE")" > /tmp/qa.log 2>&1
+              qa_code=$?
+              set -e
+              cat /tmp/tts.log /tmp/audio.log /tmp/check.log /tmp/qa.log
+              [ "$qa_code" = "0" ] && break
+              round=$((round + 1))
+              [ "$round" -le 2 ] || { echo "QA failed after 2 repair rounds"; return 1; }
+              { echo "Fix the QA failures below for $VDIR with the smallest possible diff. Only edit $VDIR/."
+                tail -n 80 /tmp/tts.log /tmp/audio.log /tmp/check.log /tmp/qa.log; } > /tmp/repair.txt
+              run_oc /tmp/repair.txt || true
+            done
+            python scripts/render_video.py "$VDIR" --fps "$FPS"
+            cp "$VDIR/thumbnail.png" "$VDIR/thumb.png" || true
+            git add "$VDIR"
+            if git grep --cached -qF -- "$NVIDIA_API_KEY"; then
+              echo "ABORT: NVIDIA_API_KEY found in staged files"; return 1
+            fi
+            git commit -m "feat(short): $VDIR via OpenCode ($MODEL)" || echo "nothing to commit"
+            git fetch origin main
+            git rebase origin/main || git rebase --abort
+            git push -u origin "$BRANCH"
+            PR_URL=$(gh pr create --base main --head "$BRANCH" \
+              --title "Short: ${ISSUE_TITLE:-$VDIR}" \
+              --body "Built by OpenCode with \`$MODEL\`. QA + VL critic passed. mp4/thumbnail/QA in workflow artifacts.")
+            echo "PR: $PR_URL"
+            if echo ",${ISSUE_LABELS:-}," | grep -q ',no-merge,'; then
+              echo "no-merge label: leaving PR open"
+            else
+              gh pr merge "$PR_URL" --merge --delete-branch || echo "merge failed, PR left open"
+            fi
+            if [ -n "${ISSUE_NUMBER:-}" ]; then
+              gh issue comment "$ISSUE_NUMBER" --body "🎬 Short ready: \`$VDIR\` — download the mp4 + thumbnail from this run's artifacts: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (PR: $PR_URL)"
+            fi
+          }
+          main
+      - name: Upload mp4, thumbnail, QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-${{ github.run_id }}
+          path: |
+            videos/**/out.mp4
+            videos/**/thumbnail.png
+            videos/**/qa_sheet.png
+            videos/**/qa_safezone.png
+            videos/**/qa_report.json
+            videos/**/captions.srt
+          if-no-files-found: ignore
+      - name: Comment failure on issue
+        if: failure() && github.event.issue.number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" --body "❌ Short build failed. Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
