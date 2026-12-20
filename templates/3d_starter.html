@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1080,height=1920">
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>*{margin:0;box-sizing:border-box}body{width:1080px;height:1920px;overflow:hidden;background:#0b1020}
+#captions{position:absolute;left:0;right:0;bottom:235px;padding:0 64px;text-align:center;
+ font-family:Heebo,sans-serif;font-size:64px;font-weight:700;color:#fff;z-index:10}
+#captions .scrim{display:inline-block;background:rgba(0,0,0,.45);border-radius:24px;padding:10px 28px}
+#captions .w{opacity:.55}#captions .w.on{opacity:1;color:#ffd166}</style>
+<script type="importmap">{"imports":{
+ "three":"https://unpkg.com/three@0.174.0/build/three.module.js",
+ "three/addons/":"https://unpkg.com/three@0.174.0/examples/jsm/"}}</script>
+</head><body>
+<div id="captions"><span class="scrim" id="cap"></span></div>
+<script type="module">
+import * as THREE from 'three';
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(1);renderer.setSize(1080,1920);document.body.appendChild(renderer.domElement);
+const threeScene=new THREE.Scene();threeScene.background=new THREE.Color(0x0b1020);
+const camera=new THREE.PerspectiveCamera(42,1080/1920,0.1,200);
+camera.position.set(0,4.2,11);camera.lookAt(0,1.2,0);
+threeScene.add(new THREE.HemisphereLight(0xffffff,0x223355,1.1));
+const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(5,9,6);threeScene.add(sun);
+const GROUND_Y=0.0, props=[];
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(60,60),
+  new THREE.MeshStandardMaterial({color:0x1b2a4a}));
+ground.rotation.x=-Math.PI/2;ground.position.y=GROUND_Y;threeScene.add(ground);
+function registerProp(obj,name){props.push({name,obj});return obj;}
+function placeOnGround(obj){const b=new THREE.Box3().setFromObject(obj);
+  obj.position.y+=GROUND_Y-b.min.y;return obj;}
+const hero=registerProp(placeOnGround(new THREE.Mesh(
+  new THREE.BoxGeometry(1.6,1.6,1.6),
+  new THREE.MeshStandardMaterial({color:0xffd166}))),'hero');
+hero.position.y+=0.8;threeScene.add(hero);
+let TL=null;const cap=document.getElementById('cap');
+window.initTimeline=tl=>{TL=tl;window.sceneReady=true;};
+window.setTime=t=>{ // pure function of t
+  hero.rotation.y=t*0.6;hero.position.y=0.8+Math.abs(Math.sin(t*2))*0.35;
+  camera.position.x=Math.sin(t*0.25)*1.2;camera.lookAt(0,1.2,0);
+  if(TL){const sc=TL.scenes.find(s=>t>=s.start&&t<s.end);
+    if(sc){const wi=sc.words.findIndex(w=>t>=w.start&&t<w.end);
+      const idx=wi<0?sc.words.length-1:wi,from=Math.floor(idx/3)*3;
+      cap.innerHTML=sc.words.slice(from,from+3).map((w,i)=>
+       `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${w.text}</span>`).join(' ');}
+    else cap.innerHTML='';}
+  renderer.render(threeScene,camera);};
+window.getStageDiagnostics=()=>{const v=new THREE.Vector3();
+  hero.getWorldPosition(v);v.project(camera);
+  return {mode:'3d',totalMeshes:threeScene.children.length,groundY:GROUND_Y,
+   cameraPitchDeg:THREE.MathUtils.radToDeg(camera.rotation.x),
+   heroScreenY:(1-(v.y+1)/2),assetStatus:{procedural_stage:'3d-starter'},
+   props:props.map(p=>({name:p.name,
+     bbox:new THREE.Box3().setFromObject(p.obj).min.toArray()}))};};
+window.sceneReady=false;window.setTime(0);
+</script></body></html>
