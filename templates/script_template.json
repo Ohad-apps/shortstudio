@@ -1,0 +1,25 @@
+{
+  "title": "דוגמה קצרה",
+  "slug": "example",
+  "language": "he-IL",
+  "direction": "rtl",
+  "voice": "he-IL-AvriNeural",
+  "rate": "+0%",
+  "pitch": "+0Hz",
+  "music_mood": "warm-editorial",
+  "music_volume": 0.16,
+  "aspect": "9:16",
+  "fps": 30,
+  "style": "bold editorial, dark bg, big Hebrew typography",
+  "thumb_time": 0.8,
+  "scenes": [
+    {"id": "hook", "narration": "זה קורה כל יום, ואף אחד לא שם לב",
+     "visual_notes": "huge hook text, animated counter", "transition": "cut",
+     "sfx": [{"name": "pop", "word_index": 0, "volume": 0.3}]},
+    {"id": "fact", "narration": "בכל שנייה נוצרים אלפי קבצים חדשים בעולם",
+     "visual_notes": "data bars rising", "transition": "slide", "transition_sfx": "whoosh",
+     "sfx": [{"name": "tick", "offset_s": 0.5, "volume": 0.2}]},
+    {"id": "close", "narration": "אז בפעם הבאה, תסתכלו טוב יותר",
+     "visual_notes": "calm close, logo-free", "transition": "fade", "transition_sfx": "swell"}
+  ]
+}
