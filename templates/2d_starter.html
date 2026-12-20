@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1080,height=1920">
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+*{margin:0;box-sizing:border-box}
+body{width:1080px;height:1920px;overflow:hidden;background:#0b1020;color:#fff;
+ font-family:Heebo,Rubik,Assistant,sans-serif;position:relative}
+#stage{position:absolute;inset:0}
+.scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;padding:180px 80px 420px;text-align:center;opacity:0}
+.big{font-size:110px;font-weight:800;line-height:1.15}
+#captions{position:absolute;left:0;right:0;bottom:235px;padding:0 64px;text-align:center;
+ font-size:64px;font-weight:700;line-height:1.3;z-index:10}
+#captions .scrim{display:inline-block;background:rgba(0,0,0,.45);border-radius:24px;padding:10px 28px}
+#captions .w{opacity:.55} #captions .w.on{opacity:1;color:#ffd166}
+</style></head><body>
+<div id="stage"></div>
+<div id="captions"><span class="scrim" id="cap"></span></div>
+<script>
+let TL=null;
+const stage=document.getElementById('stage'), cap=document.getElementById('cap');
+window.initTimeline=function(tl){TL=tl;stage.innerHTML='';
+  tl.scenes.forEach(sc=>{const d=document.createElement('div');d.className='scene';
+    d.id='scene-'+sc.id;d.innerHTML='<div class="big"></div>';
+    d.querySelector('.big').textContent=sc.visual_notes||sc.narration;stage.appendChild(d);});
+  window.sceneReady=true;};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+window.setTime=function(t){if(!TL)return;
+  TL.scenes.forEach(sc=>{const el=document.getElementById('scene-'+sc.id);
+    const p=clamp((t-sc.start)/0.35,0,1), out=clamp((sc.end-t)/0.25,0,1);
+    el.style.opacity=Math.min(p,out);
+    el.style.transform=`translateY(${(1-p)*60}px) scale(${0.97+0.03*p})`;});
+  const sc=TL.scenes.find(s=>t>=s.start&&t<s.end);
+  if(!sc){cap.innerHTML='';return;}
+  // karaoke: 2-4 word chunk containing active word
+  const wi=sc.words.findIndex(w=>t>=w.start&&t<w.end);
+  const idx=wi<0?sc.words.length-1:wi, from=Math.floor(idx/3)*3;
+  cap.innerHTML=sc.words.slice(from,from+3).map((w,i)=>
+    `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${w.text}</span>`).join(' ');};
+window.getStageDiagnostics=()=>({mode:'2d',totalMeshes:0,
+  assetStatus:{procedural_stage:'pure-2d'},props:[]});
+window.sceneReady=false;
+</script></body></html>
