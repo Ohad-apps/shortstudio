@@ -4,7 +4,7 @@
 
 ## איך זה עובד
 1. פותחים Issue עם רעיון לסרטון (עברית או אנגלית).
-2. מגיבים `/oc` — OpenCode עם Nemotron (Ultra, גיבוי Super) כותב `script.json` + `scene.html`.
+2. מגיבים `/oc` — OpenCode עם Kimi (גיבוי Nemotron Super) כותב `script.json` + `scene.html`.
 3. ה־CI מייצר קריינות אמיתית (edge-tts / Fish Audio), כתוביות קריוקי מסונכרנות למילים,
    אפקטי סאונד ומוזיקה פרוצדורליים, מרנדר דטרמיניסטית ב־Playwright, ובודק QA + מבקר חזותי.
 4. התוצאה: PR שמתמזג אוטומטית (אלא אם לייבל `no-merge`) + קובץ mp4 ותמונה ממוזערת
@@ -17,7 +17,7 @@
 - `no-merge` — לא למזג אוטומטית, להשאיר PR לבדיקה
 
 ## סודות (Settings → Secrets → Actions)
-- `NVIDIA_API_KEY` — חובה (Nemotron)
+- `NVIDIA_API_KEY` — חובה (Kimi)
 - `FISH_API_KEY` — אופציונלי (קריינות Fish Audio, גיבוי edge-tts)
 
 ## הרצה ידנית
