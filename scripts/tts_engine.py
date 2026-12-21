@@ -39,6 +39,28 @@ async def edge_tts_scene(text, voice, rate, pitch, out_mp3):
                 words.append({"text":chunk["text"],"start":round(s,3),"end":round(s+d,3)})
     return words
 
+async def edge_tts_scene_retry(text, voice, rate, pitch, out_mp3, attempts=3):
+    last=None
+    for i in range(attempts):
+        try: return await edge_tts_scene(text, voice, rate, pitch, out_mp3)
+        except Exception as e:
+            last=e
+            if i<attempts-1: await asyncio.sleep(1.5*(i+1))
+    raise last
+
+def phrase_cues(words):
+    """Split word timestamps into 3-4 word caption cues."""
+    cues=[]; i=0
+    while i<len(words):
+        rem=len(words)-i
+        take=3 if rem==5 else min(4,rem)
+        chunk=words[i:i+take]
+        cues.append({"start":chunk[0]["start"],
+                     "end":max(chunk[-1]["end"],chunk[0]["start"]+0.1),
+                     "text":" ".join(w["text"] for w in chunk)})
+        i+=take
+    return cues
+
 def fish_tts(text, out_mp3):
     key = os.environ.get("FISH_API_KEY","").strip()
     if not key: raise RuntimeError("no FISH_API_KEY")
@@ -86,7 +108,7 @@ def main():
                 else: raise RuntimeError("no fish key")
             except Exception as e:
                 print(f"scene {i}: fish unavailable ({e}), edge-tts")
-                words = asyncio.run(edge_tts_scene(tts_text, voice, rate, pitch, audio))
+                words = asyncio.run(edge_tts_scene_retry(tts_text, voice, rate, pitch, audio))
             dur = ffprobe_dur(audio)
         if dur <= 0: print(f"ERROR: scene {i} zero duration"); return 1
         if not words: words = proportional_words(narration, dur)
@@ -123,9 +145,12 @@ def main():
         "sfx":sorted(sfx_abs,key=lambda x:x["at"]),"transitions":transitions}
     (vdir/"timeline.json").write_text(json.dumps(timeline,ensure_ascii=False,indent=2),encoding="utf-8")
     srt, vtt = [], ["WEBVTT",""]
-    for n,sc in enumerate(timeline_scenes,1):
-        srt += [str(n), f"{fmt_ts(sc['start'])} --> {fmt_ts(sc['end'])}", sc["narration"], ""]
-        vtt += [f"{fmt_ts(sc['start'],True)} --> {fmt_ts(sc['end'],True)}", sc["narration"], ""]
+    n=0
+    for sc in timeline_scenes:
+        for cue in phrase_cues(sc["words"]):
+            n+=1
+            srt += [str(n), f"{fmt_ts(cue['start'])} --> {fmt_ts(cue['end'])}", cue["text"], ""]
+            vtt += [f"{fmt_ts(cue['start'],True)} --> {fmt_ts(cue['end'],True)}", cue["text"], ""]
     (vdir/"captions.srt").write_text("\n".join(srt),encoding="utf-8")
     (vdir/"captions.vtt").write_text("\n".join(vtt),encoding="utf-8")
     print(f"TIMELINE OK scenes={len(scenes)} total={total}s voice={voice} stub={args.stub_audio}")

@@ -74,10 +74,35 @@ def open_page(pw, base, vdir_name, timeout):
     page.on("requestfailed", lambda r: errors.append("reqfail "+r.url))
     page.goto(f"{base}/{vdir_name}/scene.html", timeout=timeout*1000)
     page.evaluate("document.fonts.ready.then(()=>true)")
+    # NOTE: templates keep sceneReady=false until initTimeline runs, so the
+    # sceneReady wait + broken-image check live in init_page(), after init.
+    return browser, page, errors
+
+def init_page(page, tl, timeout, errors):
+    page.evaluate("(tl)=>window.initTimeline(tl)", tl)
     page.wait_for_function("window.sceneReady===true", timeout=timeout*1000)
     bad = page.evaluate("""[...document.images].filter(i=>!(i.complete&&i.naturalWidth>0)).map(i=>i.src)""")
     if bad: errors.append("broken images: "+",".join(bad))
-    return browser, page, errors
+    return page.evaluate("window.getStageDiagnostics ? window.getStageDiagnostics() : null")
+
+def strict_spatial_errors(diag):
+    """--strict-spatial validation; 2D mode unaffected."""
+    import math
+    if not diag or diag.get("mode") != "3d": return []
+    errs=[]
+    pitch=diag.get("cameraPitchDeg")
+    if not isinstance(pitch,(int,float)) or not math.isfinite(pitch):
+        errs.append(f"strict-spatial: cameraPitchDeg not finite: {pitch!r}")
+    elif not -25 <= pitch <= 15:
+        errs.append(f"strict-spatial: cameraPitchDeg {pitch} outside -25..+15")
+    y=diag.get("heroScreenY")
+    if not isinstance(y,(int,float)) or not math.isfinite(y) or not 0.12 <= y <= 0.68:
+        errs.append(f"strict-spatial: heroScreenY {y!r} outside 0.12..0.68")
+    for p in diag.get("props",[]):
+        bbox=p.get("bbox") or []
+        if not bbox or any(not isinstance(v,(int,float)) or not math.isfinite(v) for v in bbox):
+            errs.append(f"strict-spatial: prop {p.get('name')} bbox not finite: {bbox!r}")
+    return errs
 
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("video_dir")
@@ -101,10 +126,13 @@ def main():
     rel=str(vdir.relative_to(root))
     with sync_playwright() as pw:
         browser,page,errors=open_page(pw,base,rel,a.timeout)
-        page.evaluate("(tl)=>window.initTimeline(tl)", tl)
-        page.wait_for_function("window.sceneReady===true", timeout=a.timeout*1000)
-        diag=page.evaluate("window.getStageDiagnostics ? window.getStageDiagnostics() : null")
+        diag=init_page(page,tl,a.timeout,errors)
         print("diagnostics:",json.dumps(diag)[:400])
+        if a.strict_spatial:
+            spatial=strict_spatial_errors(diag)
+            if spatial:
+                print("CHECK FAIL strict-spatial:",spatial)
+                browser.close(); srv.shutdown(); return 1
         if a.check_only:
             qa=vdir/"_qa"; qa.mkdir(exist_ok=True); shots=[]; dom={}
             for sc in tl["scenes"]:
@@ -153,11 +181,12 @@ def main():
                 fd=vdir/"_frames"; fd.mkdir(exist_ok=True)
                 with sync_playwright() as pw2:
                     b2,pg2,e2=open_page(pw2,base,rel,a.timeout)
-                    pg2.evaluate("(tl)=>window.initTimeline(tl)",tl)
-                    pg2.wait_for_function("window.sceneReady===true",timeout=a.timeout*1000)
+                    init_page(pg2,tl,a.timeout,e2)
                     for i in range(start,end):
-                        pg2.evaluate("(t)=>window.setTime(t)",i/fps)
+                        t=i/fps; pg2.evaluate("(t)=>window.setTime(t)",t)
                         pg2.screenshot(path=str(fd/f"{i:05d}.png"))
+                        if abs(t-thumb_t)<1/(2*fps):
+                            pg2.screenshot(path=str(vdir/"thumbnail.png"))
                     b2.close()
                 seg_errors.extend(e2); return None
             cmd=["ffmpeg","-y","-f","image2pipe","-framerate",str(fps),"-i","-",
@@ -166,8 +195,7 @@ def main():
             proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE)
             with sync_playwright() as pw2:
                 b2,pg2,e2=open_page(pw2,base,rel,a.timeout)
-                pg2.evaluate("(tl)=>window.initTimeline(tl)",tl)
-                pg2.wait_for_function("window.sceneReady===true",timeout=a.timeout*1000)
+                init_page(pg2,tl,a.timeout,e2)
                 for i in range(start,end):
                     t=i/fps; pg2.evaluate("(t)=>window.setTime(t)",t)
                     jpg=pg2.screenshot(type="jpeg",quality=92)

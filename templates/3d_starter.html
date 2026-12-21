@@ -31,9 +31,10 @@ function placeOnGround(obj){const b=new THREE.Box3().setFromObject(obj);
 const hero=registerProp(placeOnGround(new THREE.Mesh(
   new THREE.BoxGeometry(1.6,1.6,1.6),
   new THREE.MeshStandardMaterial({color:0xffd166}))),'hero');
-hero.position.y+=0.8;threeScene.add(hero);
+threeScene.add(hero);
 let TL=null;const cap=document.getElementById('cap');
 window.initTimeline=tl=>{TL=tl;window.sceneReady=true;};
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 window.setTime=t=>{ // pure function of t
   hero.rotation.y=t*0.6;hero.position.y=0.8+Math.abs(Math.sin(t*2))*0.35;
   camera.position.x=Math.sin(t*0.25)*1.2;camera.lookAt(0,1.2,0);
@@ -41,7 +42,7 @@ window.setTime=t=>{ // pure function of t
     if(sc){const wi=sc.words.findIndex(w=>t>=w.start&&t<w.end);
       const idx=wi<0?sc.words.length-1:wi,from=Math.floor(idx/3)*3;
       cap.innerHTML=sc.words.slice(from,from+3).map((w,i)=>
-       `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${w.text}</span>`).join(' ');}
+       `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${esc(w.text)}</span>`).join(' ');}
     else cap.innerHTML='';}
   renderer.render(threeScene,camera);};
 window.getStageDiagnostics=()=>{const v=new THREE.Vector3();

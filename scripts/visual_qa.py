@@ -6,8 +6,18 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 import numpy as np
 
-FORBIDDEN = [r"@keyframes", r"transition\s*:", r"setInterval\s*\(",
+FORBIDDEN = [r"@keyframes", r"transition\s*:(?!\s*none\b)", r"setInterval\s*\(",
              r"clock\.getDelta", r"requestAnimationFrame\s*\("]
+
+def strip_comments(html):
+    html=re.sub(r"<!--.*?-->","",html,flags=re.S)
+    html=re.sub(r"/\*.*?\*/","",html,flags=re.S)
+    return re.sub(r"(?m)(^|\s)//[^\n]*",r"\1",html)
+
+def parse_score(v):
+    if isinstance(v,(int,float)): return float(v)
+    m=re.search(r"\d+(?:\.\d+)?",str(v)) if v is not None else None
+    return float(m.group()) if m else None
 W,H = 1080,1920
 
 def lum_stats(p):
@@ -152,7 +162,8 @@ def main():
     html=(vdir/"scene.html").read_text(encoding="utf-8") if (vdir/"scene.html").exists() else ""
     if not html: errors.append("scene.html missing")
     for pat in FORBIDDEN:
-        if re.search(pat,html): errors.append(f"non-deterministic pattern: {pat}")
+        if re.search(pat,strip_comments(html)):
+            errors.append(f"non-deterministic pattern: {pat}")
     for fn in ("initTimeline","setTime","sceneReady","getStageDiagnostics"):
         if fn not in html: errors.append(f"missing contract: {fn}")
     if "bottom:235px" not in html.replace(" ","") and "bottom: 235px" not in html:
@@ -160,7 +171,7 @@ def main():
     if "64px" not in html: warnings.append("caption padding 64px not found")
     # HTML entities inside JS strings render literally when set via textContent
     for js in re.findall(r"<script[^>]*>(.*?)</script>",html,re.S|re.I):
-        for ent in sorted(set(re.findall(r"&(?:ndash|mdash|nbsp|amp|lt|gt|quot|#\d+);",js))):
+        for ent in sorted(set(re.findall(r"&(?:ndash|mdash|nbsp|hellip|rsquo|lsquo|rdquo|ldquo);",js))):
             if "textContent" in js:
                 errors.append(f"HTML entity {ent} in JS string with textContent use - "
                               "use the literal character instead")
@@ -221,11 +232,12 @@ def main():
     (vdir/"qa_report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     if errors:
         print("QA FAILED"); [print(" -",e) for e in errors]; return 1
-    if verdict and a.fail_on_critic and float(verdict.get("overall_score",10))<7:
+    score=parse_score(verdict.get("overall_score")) if verdict else None
+    if verdict and a.fail_on_critic and score is not None and score<7:
         print(f"QA CRITIC FAIL overall={verdict.get('overall_score')}")
         for d in verdict.get("defects",[]): print(" -",d)
         return 2
-    print(f"QA PASSED warnings={len(warnings)} critic={verdict.get('overall_score') if verdict else 'skipped'}")
+    print(f"QA PASSED warnings={len(warnings)} critic={score if verdict else 'skipped'}")
     return 0
 
 if __name__=="__main__": sys.exit(main())

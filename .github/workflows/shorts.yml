@@ -24,6 +24,10 @@ on:
         default: "30"
         type: string
 
+concurrency:
+  group: shorts-${{ github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
@@ -36,10 +40,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.sender.login == 'ohadiyy' &&
        github.event.issue.user.login == 'ohadiyy' &&
-       (startsWith(github.event.comment.body, '/oc ') ||
-        github.event.comment.body == '/oc' ||
-        startsWith(github.event.comment.body, '/opencode ') ||
-        github.event.comment.body == '/opencode'))
+       contains(github.event.comment.body, '/oc'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -81,10 +82,18 @@ jobs:
           MODE: ${{ inputs.mode || 'create' }}
           VIDEO_DIR: ${{ inputs.video_dir }}
           FPS: ${{ inputs.fps || '30' }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
           set -o pipefail
           main() {
             set -euo pipefail
+            if [ "$EVENT_NAME" = "issue_comment" ]; then
+              # exact word-boundary trigger anywhere in a multi-line comment
+              if ! [[ "$COMMENT_BODY" =~ (^|[[:space:]])/o(c|pencode)([[:space:]]|$) ]]; then
+                echo "No /oc trigger word in comment; exiting cleanly"; return 0
+              fi
+            fi
             PRIMARY_MODEL="nvidia/nemotron-3-ultra-550b-a55b"
             FALLBACK_MODEL="nvidia/nemotron-3.5-super-vl-120b-a12b"
             API="https://integrate.api.nvidia.com/v1"
@@ -104,7 +113,9 @@ jobs:
             echo "Using model: $MODEL labels=${ISSUE_LABELS:-none} mode=$MODE"
             cp opencode.json /tmp/opencode.json.orig
             trap 'cp /tmp/opencode.json.orig opencode.json' EXIT
-            MODEL_ID="$MODEL" python3 - <<'PY'
+            set_model() {
+              MODEL="$1"
+              MODEL_ID="$MODEL" python3 - <<'PY'
           import json, os
           cfg = json.load(open("opencode.json"))
           cfg["model"] = "nvidia/" + os.environ["MODEL_ID"]
@@ -113,6 +124,20 @@ jobs:
           print("polyfork MCP enabled:", cfg["mcp"]["polyfork"]["enabled"])
           json.dump(cfg, open("opencode.json","w"), indent=2)
           PY
+              echo "Model set to $MODEL"
+            }
+            set_model "$MODEL"
+            # snapshot CI-generated platform state OpenCode must not change
+            mkdir -p /tmp/platform-snapshot
+            cp opencode.json /tmp/platform-snapshot/opencode.json
+            cp fonts/fonts.css /tmp/platform-snapshot/fonts.css 2>/dev/null || true
+            protect_platform() {
+              # restore unauthorized edits outside videos/ before QA runs
+              git checkout -- .github/workflows scripts templates fonts opencode.json ':(glob)*.md' 2>/dev/null || true
+              git clean -fdq -- .github/workflows scripts templates fonts 2>/dev/null || true
+              cp /tmp/platform-snapshot/opencode.json opencode.json
+              cp /tmp/platform-snapshot/fonts.css fonts/fonts.css 2>/dev/null || true
+            }
             BRANCH="oc/short-${ISSUE_NUMBER:-manual}-${GITHUB_RUN_ID}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -133,11 +158,37 @@ jobs:
                 printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY"
               } > /tmp/prompt.txt
               run_oc /tmp/prompt.txt || true
+              protect_platform
               VDIR=$(git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#' | sort -u | head -1)
+              if { [ -z "$VDIR" ] || [ ! -f "$VDIR/script.json" ]; } \
+                 && [ "$MODEL" = "$PRIMARY_MODEL" ] && [ "$(probe "$FALLBACK_MODEL")" = "200" ]; then
+                echo "No script.json from primary; retrying creation with fallback $FALLBACK_MODEL"
+                set_model "$FALLBACK_MODEL"
+                cp opencode.json /tmp/platform-snapshot/opencode.json
+                run_oc /tmp/prompt.txt || true
+                protect_platform
+                VDIR=$(git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#' | sort -u | head -1)
+              fi
               [ -n "$VDIR" ] && [ -f "$VDIR/script.json" ] || { echo "OpenCode created no video"; return 1; }
             else
               VDIR="videos/$VIDEO_DIR"
               [ -f "$VDIR/script.json" ] || { echo "video_dir not found: $VDIR"; return 1; }
+              # asset jpgs are gitignored: re-fetch missing ones from manifests
+              VDIR="$VDIR" python3 - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          vdir = Path(os.environ["VDIR"])
+          for mf in vdir.glob("assets/*/manifest.json"):
+              for e in json.loads(mf.read_text()):
+                  dest = mf.parent / e.get("filename","")
+                  if e.get("filename") and e.get("url") and not dest.exists():
+                      try:
+                          req = urllib.request.Request(e["url"], headers={"User-Agent":"ShortsStudio/1.0"})
+                          dest.write_bytes(urllib.request.urlopen(req, timeout=45).read())
+                          print("re-fetched missing asset", dest)
+                      except Exception as ex:
+                          print("WARN could not re-fetch", dest, ex)
+          PY
             fi
             echo "Video dir: $VDIR"
             echo "video_dir=$VDIR" >> "$GITHUB_OUTPUT"
@@ -145,32 +196,64 @@ jobs:
               *,commons,*) python scripts/fetch_commons.py --slug "$(basename "$VDIR")" --query "$ISSUE_TITLE" --count 4 || true ;;
             esac
             case ",${ISSUE_LABELS:-}," in
-              *,media,*) python scripts/fetch_media.py --source commons --slug "$(basename "$VDIR")" --query "$ISSUE_TITLE" --count 4 || true ;;
+              *,media,*)
+                for src in nasa met artic openverse; do
+                  python scripts/fetch_media.py --source "$src" --slug "$(basename "$VDIR")" --query "$ISSUE_TITLE" --count 2 || true
+                done ;;
             esac
             round=0
             while true; do
-              python scripts/tts_engine.py "$VDIR" > /tmp/tts.log 2>&1 || true
-              python scripts/audio_synth.py "$VDIR" > /tmp/audio.log 2>&1 || true
-              python scripts/render_video.py "$VDIR" --check-only --multi-sample \
-                --strict-spatial --timeout 45 > /tmp/check.log 2>&1 || true
+              protect_platform
+              rm -rf "$VDIR/_qa" "$VDIR/_audio/master.wav" "$VDIR/timeline.json" \
+                     "$VDIR/qa_sheet.png" "$VDIR/qa_report.json"
+              : > /tmp/tts.log; : > /tmp/audio.log; : > /tmp/check.log; : > /tmp/qa.log
               set +e
-              python scripts/visual_qa.py "$VDIR" --critic --fail-on-critic \
-                --prompt "$(cat /tmp/prompt.txt 2>/dev/null || echo "$ISSUE_TITLE")" > /tmp/qa.log 2>&1
-              qa_code=$?
+              python scripts/tts_engine.py "$VDIR" > /tmp/tts.log 2>&1; tts_code=$?
+              audio_code=0; check_code=0; qa_code=0
+              if [ "$tts_code" = "0" ]; then
+                python scripts/audio_synth.py "$VDIR" > /tmp/audio.log 2>&1; audio_code=$?
+              fi
+              if [ "$tts_code" = "0" ] && [ "$audio_code" = "0" ]; then
+                python scripts/render_video.py "$VDIR" --check-only --multi-sample \
+                  --strict-spatial --timeout 45 > /tmp/check.log 2>&1; check_code=$?
+              fi
+              if [ "$tts_code" = "0" ] && [ "$audio_code" = "0" ] && [ "$check_code" = "0" ]; then
+                python scripts/visual_qa.py "$VDIR" --critic --fail-on-critic \
+                  --prompt "$(cat /tmp/prompt.txt 2>/dev/null || echo "$ISSUE_TITLE")" > /tmp/qa.log 2>&1
+                qa_code=$?
+              else
+                qa_code=1
+                echo "pipeline failed before QA: tts=$tts_code audio=$audio_code check=$check_code" >> /tmp/qa.log
+              fi
               set -e
+              echo "exit codes: tts=$tts_code audio=$audio_code check=$check_code qa=$qa_code"
               cat /tmp/tts.log /tmp/audio.log /tmp/check.log /tmp/qa.log
               [ "$qa_code" = "0" ] && break
               round=$((round + 1))
               [ "$round" -le 2 ] || { echo "QA failed after 2 repair rounds"; return 1; }
+              if [ "$round" = "2" ] && [ "$MODEL" != "$FALLBACK_MODEL" ] \
+                 && [ "$(probe "$FALLBACK_MODEL")" = "200" ]; then
+                echo "Repair round 2: switching to fallback $FALLBACK_MODEL"
+                set_model "$FALLBACK_MODEL"
+                cp opencode.json /tmp/platform-snapshot/opencode.json
+              fi
               { echo "Fix the QA failures below for $VDIR with the smallest possible diff. Only edit $VDIR/."
+                echo "exit codes: tts=$tts_code audio=$audio_code check=$check_code qa=$qa_code"
                 tail -n 80 /tmp/tts.log /tmp/audio.log /tmp/check.log /tmp/qa.log; } > /tmp/repair.txt
               run_oc /tmp/repair.txt || true
+              protect_platform
             done
             python scripts/render_video.py "$VDIR" --fps "$FPS"
             cp "$VDIR/thumbnail.png" "$VDIR/thumb.png" || true
             git add "$VDIR"
             if git grep --cached -qF -- "$NVIDIA_API_KEY"; then
               echo "ABORT: NVIDIA_API_KEY found in staged files"; return 1
+            fi
+            if [ -n "${FISH_API_KEY:-}" ] && git grep --cached -qF -- "$FISH_API_KEY"; then
+              echo "ABORT: FISH_API_KEY found in staged files"; return 1
+            fi
+            if git grep --cached -qE 'nvapi-|sk-|ghp_|AIza|AKIA' -- "$VDIR"; then
+              echo "ABORT: possible leaked secret prefix in staged $VDIR files"; return 1
             fi
             git commit -m "feat(short): $VDIR via OpenCode ($MODEL)" || echo "nothing to commit"
             git fetch origin main
@@ -186,8 +269,21 @@ jobs:
             else
               gh pr merge "$PR_URL" --merge --delete-branch || echo "merge failed, PR left open"
             fi
+            RELEASE_TAG="short-${ISSUE_NUMBER:-manual}-${GITHUB_RUN_ID}"
+            RELEASE_FILES=""
+            for f in out.mp4 captions.srt captions.vtt thumbnail.png publish_pack.md; do
+              [ -f "$VDIR/$f" ] && RELEASE_FILES="$RELEASE_FILES $VDIR/$f"
+            done
+            RELEASE_URL=""
+            if [ -n "$RELEASE_FILES" ]; then
+              RELEASE_URL=$(gh release create "$RELEASE_TAG" $RELEASE_FILES \
+                --title "Short: ${ISSUE_TITLE:-$VDIR}" \
+                --notes "Built by OpenCode with $MODEL. QA + VL critic passed." 2>/dev/null) || \
+                RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/$RELEASE_TAG"
+              echo "Release: $RELEASE_URL"
+            fi
             if [ -n "${ISSUE_NUMBER:-}" ]; then
-              gh issue comment "$ISSUE_NUMBER" --body "🎬 Short ready: \`$VDIR\` — download the mp4 + thumbnail from this run's artifacts: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (PR: $PR_URL)"
+              gh issue comment "$ISSUE_NUMBER" --body "🎬 Short ready: \`$VDIR\` — download: ${RELEASE_URL:-https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}} (PR: $PR_URL)"
             fi
           }
           main
@@ -203,6 +299,8 @@ jobs:
             videos/**/qa_safezone.png
             videos/**/qa_report.json
             videos/**/captions.srt
+            videos/**/captions.vtt
+            videos/**/publish_pack.md
           if-no-files-found: ignore
       - name: Comment failure on issue
         if: failure() && github.event.issue.number
