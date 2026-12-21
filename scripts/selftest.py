@@ -47,7 +47,7 @@ def main():
             a=(rng.random((1920,1080,3))*120+60).astype("uint8")
             Image.fromarray(a).save(qa/f"{sc['id']}_{k}.png")
     shutil.copy(qa/f"{tl['scenes'][0]['id']}_1.png", vdir/"qa_sheet.png")
-    run(sys.executable, ROOT/"scripts"/"visual_qa.py", vdir)
+    run(sys.executable, ROOT/"scripts"/"visual_qa.py", vdir, "--allow-stub-audio")
     assert (vdir/"qa_report.json").exists() and (vdir/"qa_safezone.png").exists()
     # templates contract
     for f in ("2d_starter.html","3d_starter.html"):

@@ -46,6 +46,20 @@ Moods: none documentary-tension epic-cinematic tech-minimal warm-editorial
 mystery-ambient playful-upbeat. Voices: he-IL-AvriNeural, he-IL-HilaNeural,
 en-US-AndrewNeural, en-US-AvaNeural.
 
+## Defects QA hard-fails (learned from the first video, 2026-12-21)
+- Never put HTML entities (`&ndash;`, `&nbsp;`, ...) in JS strings: set via
+  `textContent` they render literally. Use the real character (`–`, space).
+- Scene elements live inside their scene container and are hidden outside it.
+  A prop appended to the stage and animated in one scene must not stay visible
+  in the others (QA flags solid overlays stuck across scenes).
+- No overlapping text, no text clipped off the 1080×1920 stage, no mostly
+  empty black frames, images must fill a real share of the frame.
+- Narration must stay clearly audible in EVERY scene: QA measures per-scene
+  speech level in the master and the voice clips, and fails silent clips,
+  long in-scene silence, or narration >9 dB below the loudest scene.
+- The VL critic scores overall ≤4 for any of: literal entities/code as text,
+  shapes obscuring titles/images, overlapping/clipped text, empty frames.
+
 ## Speed rules
 Copy a template, never scaffold. Batch file writes. Fixing: smallest diff, edit
 lines, never rewrite whole files. Final summary max 3 lines.

@@ -10,6 +10,55 @@ W,H = 1080,1920
 FLAGS = ["--use-gl=angle","--use-angle=swiftshader-webgl","--enable-webgl",
          "--ignore-gpu-blocklist","--enable-unsafe-swiftshader","--no-sandbox"]
 
+# DOM audit at each scene midpoint: literal HTML entities shown as text,
+# clipped/overlapping text, tiny images, and solid overlay elements that
+# persist across scenes (e.g. a prop appended to the stage, never hidden).
+DOM_AUDIT_JS = r"""() => {
+  const W=1080,H=1920;
+  const effOp=e=>{let o=1;for(let n=e;n&&n!==document.body;n=n.parentElement){
+    const s=getComputedStyle(n); if(s.display==='none'||s.visibility==='hidden')return 0;
+    o*=parseFloat(s.opacity); if(o<=0.05)return 0;} return o;};
+  const els=[...document.querySelectorAll('body *')].filter(e=>{
+    const r=e.getBoundingClientRect(); return r.width>0&&r.height>0&&effOp(e)>0.05;});
+  const directText=e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim());
+  const cls=e=>String((e.className&&e.className.baseVal!==undefined)?e.className.baseVal:(e.className||'')).slice(0,40);
+  const texts=els.filter(directText).map(e=>{const r=e.getBoundingClientRect();
+    return {el:e,tag:e.tagName,id:e.id||'',cls:cls(e),
+      text:(e.innerText||'').trim().replace(/\s+/g,' ').slice(0,80),
+      x:r.x,y:r.y,w:r.width,h:r.height,fs:parseFloat(getComputedStyle(e).fontSize)||0};});
+  const pub=t=>({tag:t.tag,id:t.id,cls:t.cls,text:t.text,
+    rect:[t.x,t.y,t.w,t.h].map(v=>Math.round(v)),fs:Math.round(t.fs)});
+  const entities=texts.filter(t=>/&(?:[a-zA-Z]+|#\d+);/.test(t.text)).map(pub);
+  const clipped=texts.filter(t=>t.fs>=20&&(t.x<-2||t.y<-2||t.x+t.w>W+2||t.y+t.h>H+2)).map(pub);
+  const overlaps=[];
+  const big=texts.filter(t=>t.fs>=28);
+  for(let i=0;i<big.length;i++)for(let j=i+1;j<big.length;j++){
+    const a=big[i],b=big[j];
+    if(a.el.contains(b.el)||b.el.contains(a.el))continue;
+    const ix=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x));
+    const iy=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+    const inter=ix*iy;
+    if(inter>800&&inter>0.25*Math.min(a.w*a.h,b.w*b.h))
+      overlaps.push({a:pub(a),b:pub(b),overlap_px:Math.round(inter)});}
+  const images=els.filter(e=>e.tagName==='IMG').map(e=>{const r=e.getBoundingClientRect();
+    return {src:(e.getAttribute('src')||'').slice(0,80),
+      rect:[r.x,r.y,r.width,r.height].map(v=>Math.round(v)),
+      area_frac:+(r.width*r.height/(W*H)).toFixed(4)};});
+  const overlays=els.filter(e=>{
+    if(['IMG','CANVAS','SVG','VIDEO'].includes(e.tagName)||directText(e))return false;
+    const bg=getComputedStyle(e).backgroundColor;
+    if(!bg||bg==='transparent'||bg==='rgba(0, 0, 0, 0)')return false;
+    const r=e.getBoundingClientRect(),frac=r.width*r.height/(W*H);
+    return frac>=0.003&&frac<=0.4&&((r.width>=40&&r.height>=80)||(r.width>=80&&r.height>=40))
+      &&r.x+r.width>216&&r.x<864&&r.y+r.height>288&&r.y<1632;
+  }).map(e=>{const r=e.getBoundingClientRect();
+    const sig=[e.tagName,e.id||'',cls(e),Math.round(r.x/4),Math.round(r.y/4),
+      Math.round(r.width/4),Math.round(r.height/4)].join('|');
+    return {sig,tag:e.tagName,id:e.id||'',cls:cls(e),
+      rect:[r.x,r.y,r.width,r.height].map(v=>Math.round(v))};});
+  return {entities,clipped,overlaps,images,overlays};
+}"""
+
 def serve(root):
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1",0), handler)
@@ -57,13 +106,27 @@ def main():
         diag=page.evaluate("window.getStageDiagnostics ? window.getStageDiagnostics() : null")
         print("diagnostics:",json.dumps(diag)[:400])
         if a.check_only:
-            qa=vdir/"_qa"; qa.mkdir(exist_ok=True); shots=[]
+            qa=vdir/"_qa"; qa.mkdir(exist_ok=True); shots=[]; dom={}
             for sc in tl["scenes"]:
                 times=[sc["start"]+0.05,(sc["start"]+sc["end"])/2,sc["end"]-0.05] if a.multi_sample else [(sc["start"]+sc["end"])/2]
                 for k,t in enumerate(times):
                     page.evaluate("(t)=>window.setTime(t)",round(t,3))
                     p=qa/f"{sc['id']}_{k}.png"; page.screenshot(path=str(p))
                     shots.append((sc["id"],t,p))
+                    if k==len(times)//2:
+                        try: dom[sc["id"]]=page.evaluate(DOM_AUDIT_JS)
+                        except Exception as e: dom[sc["id"]]={"audit_error":str(e)[:300]}
+            # solid overlay stuck at the same rect across many scenes = defect
+            from collections import Counter
+            sig_scenes={}
+            for sid,d in dom.items():
+                for o in d.get("overlays",[]): sig_scenes.setdefault(o["sig"],set()).add(sid)
+            need=max(3,(len(tl["scenes"])+1)//2)
+            persistent=[{"sig":s,"scenes":sorted(v)} for s,v in sig_scenes.items()
+                        if len(v)>=need]
+            (qa/"dom_report.json").write_text(json.dumps(
+                {"scenes":dom,"persistent_overlays":persistent},indent=1),encoding="utf-8")
+            print(f"DOM audit: persistent_overlays={len(persistent)}")
             from PIL import Image, ImageDraw
             cols=3; tw,th=270,480
             rows=(len(shots)+cols-1)//cols

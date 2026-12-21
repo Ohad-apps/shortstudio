@@ -19,6 +19,93 @@ def frame_diff(p1,p2):
     b=np.asarray(Image.open(p2).convert("L").resize((270,480)),dtype=float)
     return float(np.abs(a-b).mean())
 
+def decode_audio(path):
+    """Mono float samples via ffmpeg; returns (sr, np.array) or (0, None)."""
+    r=subprocess.run(["ffmpeg","-v","error","-i",str(path),"-ac","1","-ar","22050",
+                      "-f","f32le","-"],capture_output=True)
+    if r.returncode or not r.stdout: return 0,None
+    return 22050,np.frombuffer(r.stdout,dtype=np.float32).astype(float)
+
+def rms_db(x):
+    if x is None or len(x)==0: return -99.0
+    return float(20*np.log10(np.sqrt(np.mean(x*x))+1e-9))
+
+def speech_rms_db(x,sr):
+    if x is None or len(x)<sr//4: return rms_db(x)
+    spec=np.fft.rfft(x*np.hanning(len(x))); freqs=np.fft.rfftfreq(len(x),1/sr)
+    spec[(freqs<300)|(freqs>3400)]=0
+    return rms_db(np.fft.irfft(spec,len(x)))
+
+def silence_run_s(x,sr,db=-45.0):
+    win=sr//4; worst=run=0
+    for i in range(0,max(len(x)-win,0),win):
+        run=run+1 if rms_db(x[i:i+win])<db else 0; worst=max(worst,run)
+    return worst*0.25
+
+def audio_qa(vdir, tl, errors, warnings):
+    """Narration must be present and consistently audible in every scene.
+    Catches silent TTS clips and voice buried under music/SFX after scene 1."""
+    report={}
+    master=vdir/"_audio"/"master.wav"
+    if not master.exists():
+        errors.append("audio: _audio/master.wav missing, narration unverifiable"); return report
+    sr,mx=decode_audio(master)
+    if mx is None:
+        errors.append("audio: master.wav undecodable"); return report
+    levels=[]
+    for sc in tl.get("scenes",[]):
+        if not (sc.get("narration") or "").strip(): continue
+        seg=mx[int(sc["start"]*sr):int(sc["end"]*sr)]
+        info={"master_speech_db":round(speech_rms_db(seg,sr),1),
+              "master_rms_db":round(rms_db(seg),1)}
+        clip=vdir/sc["audio"] if sc.get("audio") else None
+        if clip and clip.exists():
+            csr,cx=decode_audio(clip)
+            if cx is not None:
+                info["voice_clip_db"]=round(rms_db(cx),1)
+                info["voice_silence_run_s"]=silence_run_s(cx,csr)
+                if info["voice_clip_db"]<-35:
+                    errors.append(f"{sc['id']}: narration clip near-silent ({info['voice_clip_db']} dB)")
+                if info["voice_silence_run_s"]>2.0:
+                    errors.append(f"{sc['id']}: narration silent for {info['voice_silence_run_s']}s inside scene")
+        else:
+            warnings.append(f"{sc['id']}: voice clip not found for audio QA")
+        if info["master_speech_db"]<-40:
+            errors.append(f"{sc['id']}: narration inaudible in master ({info['master_speech_db']} dB speech band)")
+        levels.append((sc["id"],info["master_speech_db"]))
+        report[sc["id"]]=info
+    if len(levels)>=3:
+        loudest=max(v for _,v in levels)
+        for sid,v in levels:
+            if loudest-v>9:
+                errors.append(f"{sid}: narration {round(loudest-v,1)} dB below loudest scene "
+                              f"({v} vs {loudest} dB) - buried/stopped narration")
+    return report
+
+def dom_qa(vdir, errors, warnings):
+    """Read _qa/dom_report.json written by render_video --check-only."""
+    p=vdir/"_qa"/"dom_report.json"
+    if not p.exists():
+        warnings.append("dom_report.json missing - rerun render --check-only for DOM QA")
+        return {}
+    try: dom=json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        warnings.append(f"dom_report.json unreadable: {e}"); return {}
+    for sid,d in dom.get("scenes",{}).items():
+        if d.get("audit_error"): warnings.append(f"{sid}: DOM audit failed: {d['audit_error']}")
+        for e in d.get("entities",[]):
+            errors.append(f"{sid}: literal HTML entity shown as text: {e['text']!r}")
+        for c in d.get("clipped",[]):
+            errors.append(f"{sid}: text clipped off-stage: {c['text']!r} rect={c['rect']}")
+        for o in d.get("overlaps",[]):
+            errors.append(f"{sid}: overlapping text {o['a']['text']!r} x {o['b']['text']!r}")
+        for im in d.get("images",[]):
+            if im["area_frac"]<0.06:
+                warnings.append(f"{sid}: image only {round(im['area_frac']*100,1)}% of frame: {im['src']}")
+    for po in dom.get("persistent_overlays",[]):
+        errors.append(f"solid overlay element stuck across scenes {po['scenes']}: {po['sig']}")
+    return dom
+
 def critic(vdir, script, brief):
     key=os.environ.get("NVIDIA_API_KEY","").strip()
     sheet=vdir/"qa_sheet.png"
@@ -27,6 +114,11 @@ def critic(vdir, script, brief):
     prompt=("You are a strict Shorts QA critic. Score 0-10 each: hook_strength, "
       "visual_craft, scene_variety, motion_energy, typography_rtl_readability, "
       "prompt_fidelity; plus overall_score and defects[] {scene_id,severity,issue,fix}. "
+      "HARD DEFECTS - if any is visible, overall_score MUST be <=4 and each must be "
+      "listed in defects: literal HTML entities or code shown as text (e.g. &ndash; "
+      "&nbsp;), a solid shape/bar obscuring titles or images, overlapping or "
+      "clipped-off text, mostly empty black frame, tiny images lost in empty space, "
+      "unreadable typography. Judge only what the frames show; do not assume audio. "
       "Reply ONLY JSON. Brief: "+(brief or "")[:1500]+" Script: "+
       json.dumps(script,ensure_ascii=False)[:3000])
     body=json.dumps({"model":"nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -48,6 +140,8 @@ def main():
     ap.add_argument("--critic",action="store_true")
     ap.add_argument("--fail-on-critic",action="store_true")
     ap.add_argument("--prompt",default="")
+    ap.add_argument("--allow-stub-audio",action="store_true",
+                    help="offline selftest only: skip narration-level errors")
     a=ap.parse_args(); vdir=Path(a.video_dir)
     errors,warnings,report=[],[],{"scenes":{}}
     try: script=json.loads((vdir/"script.json").read_text(encoding="utf-8"))
@@ -64,6 +158,12 @@ def main():
     if "bottom:235px" not in html.replace(" ","") and "bottom: 235px" not in html:
         warnings.append("caption safe-zone bottom:235px not found")
     if "64px" not in html: warnings.append("caption padding 64px not found")
+    # HTML entities inside JS strings render literally when set via textContent
+    for js in re.findall(r"<script[^>]*>(.*?)</script>",html,re.S|re.I):
+        for ent in sorted(set(re.findall(r"&(?:ndash|mdash|nbsp|amp|lt|gt|quot|#\d+);",js))):
+            if "textContent" in js:
+                errors.append(f"HTML entity {ent} in JS string with textContent use - "
+                              "use the literal character instead")
     qa=vdir/"_qa"
     if not qa.exists() or not list(qa.glob("*.png")):
         r=subprocess.run([sys.executable,str(Path(__file__).parent/"render_video.py"),
@@ -91,6 +191,14 @@ def main():
             band=im[H-500:H-200,64:W-64]
             info["caption_band_std"]=round(float(band.std()),1)
             if band.std()<3: warnings.append(f"{sc['id']}: caption band looks empty/flat")
+            # content coverage: fraction of mid-frame differing from border bg
+            bg=float(np.median(np.concatenate([im[0,:],im[-1,:],im[:,0],im[:,-1]])))
+            cover=float(np.mean(np.abs(im-bg)>18))
+            info["content_coverage"]=round(cover,4)
+            if cover<0.015: errors.append(f"{sc['id']}: mostly empty frame "
+                                           f"({round(cover*100,1)}% non-background)")
+            elif cover<0.03: warnings.append(f"{sc['id']}: sparse frame "
+                                             f"({round(cover*100,1)}% non-background)")
         report["scenes"][sc["id"]]=info
     # safe-zone overlay sheet from first still
     stills=sorted(qa.glob("*.png")) if qa.exists() else []
@@ -102,6 +210,12 @@ def main():
         d.rectangle([0,960-118,540,960],fill=(255,0,0,90))     # bottom UI ~235px
         d.rectangle([32,960-260,508,960-118],outline=(0,255,0,200),width=3)  # caption zone
         Image.alpha_composite(im.convert("RGBA"),ov).convert("RGB").save(vdir/"qa_safezone.png")
+    report["dom"]=dom_qa(vdir,errors,warnings)
+    if a.allow_stub_audio:
+        warnings.append("audio QA skipped (--allow-stub-audio, selftest only)")
+        report["audio"]={"skipped":"stub"}
+    else:
+        report["audio"]=audio_qa(vdir,tl,errors,warnings)
     verdict=critic(vdir,script,a.prompt) if a.critic else None
     report.update({"errors":errors,"warnings":warnings,"critic":verdict})
     (vdir/"qa_report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
