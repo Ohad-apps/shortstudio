@@ -4,12 +4,13 @@ Repo: Ohad-apps/shortstudio. All tools free/open-source/keyless unless noted.
 ## Agent / models
 - OpenCode CLI (opencode.ai install script) — custom OpenAI-compatible provider in
   `opencode.json`: provider key `nvidia`, baseURL `https://integrate.api.nvidia.com/v1`,
-  model IDs keep full `nvidia/` prefix (`nvidia/nvidia/nemotron-3-ultra-550b-a55b`
-  as the OpenCode model string). Verified working in Appcreator (2026-12-20).
-- Nemotron Ultra `nvidia/nemotron-3-ultra-550b-a55b` (primary; was DEGRADED on
-  NVIDIA's endpoint 2026-12-18..20, workflow probes + falls back), Super VL
-  `nvidia/nemotron-3.5-super-vl-120b-a12b` (fallback + VL critic; image input may
-  503 — critic skips gracefully). Key via `secrets.NVIDIA_API_KEY` only.
+  model IDs keep the provider prefix (`nvidia/moonshotai/kimi-k3.1-pro`
+  as the OpenCode model string).
+- Kimi K3.1 Pro `moonshotai/kimi-k3.1-pro` (primary builder + visual critic since
+  2026-12-21; vision + reasoning_effort), Nemotron Super VL
+  `nvidia/nemotron-3.5-super-vl-120b-a12b` (fallback builder + critic fallback;
+  image input may 503). Workflow probes primary, falls back automatically.
+  Key via `secrets.NVIDIA_API_KEY` only.
 - Polyfork (polyfork.dev): free low-poly 3D, MCP `https://polyfork.dev/mcp` no key,
   GLB at `/cdn/<id>.glb`. CC BY 4.0 credit; do not commit/redistribute model files.
   Enabled only with `polyfork` label.
