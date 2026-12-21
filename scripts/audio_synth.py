@@ -86,6 +86,26 @@ def bed(mood, dur):
 def write_wav(path, x):
     wavfile.write(str(path), SR, (np.clip(x,-1,1)*32767).astype(np.int16))
 
+def clip_gain_db(path, target_db=-20.0):
+    """Gain so a narration clip's active-speech RMS hits target_db.
+
+    TTS clips vary several dB scene to scene; without this the QA
+    narration-spread check fails and builders loop chasing dB they
+    cannot control from script.json (found 2026-12-21, runs
+    50771995021/50784545580). Silence windows are excluded so pauses
+    do not drag the measurement down. Clamped to +-12 dB."""
+    r = subprocess.run(["ffmpeg","-v","error","-i",str(path),"-ac","1",
+                        "-ar","22050","-f","f32le","-"], capture_output=True)
+    if r.returncode or len(r.stdout) < 4096: return 0.0
+    x = np.frombuffer(r.stdout, dtype=np.float32).astype(float)
+    w = 22050//4
+    wins = [x[i:i+w] for i in range(0, len(x)-w+1, w)]
+    levels = [20*np.log10(np.sqrt(np.mean(s*s))+1e-9) for s in wins]
+    active = [l for l in levels if l > -50]
+    if not active: return 0.0
+    gain = target_db - float(np.median(active))
+    return float(min(max(gain, -12.0), 12.0))
+
 def master(vdir):
     tl = json.loads((vdir/"timeline.json").read_text(encoding="utf-8"))
     work = vdir/"_audio"; work.mkdir(exist_ok=True)
@@ -95,7 +115,9 @@ def master(vdir):
     for i,sc in enumerate(tl["scenes"]):
         inputs += ["-i", str(vdir/sc["audio"])]
         ms = int(sc["start"]*1000)
-        filters.append(f"[{i}:a]aresample={SR},adelay={ms}|{ms}[v{i}]")
+        g = clip_gain_db(vdir/sc["audio"])
+        print(f"voice scene {i}: gain {g:+.1f} dB")
+        filters.append(f"[{i}:a]aresample={SR},volume={g:.2f}dB,adelay={ms}|{ms}[v{i}]")
     nv = len(tl["scenes"])
     filters.append("".join(f"[v{i}]" for i in range(nv))+
         f"amix=inputs={nv}:normalize=0,highpass=f=80,"
@@ -105,14 +127,18 @@ def master(vdir):
     inputs += ["-i", str(bedf)]; bi = nv
     vol = tl.get("music_volume",0.18)
     filters.append(f"[{bi}:a]volume={vol}[bed]")
-    filters.append("[bed][voice]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[ducked]")
+    # asplit: [voice] feeds both the sidechain and the final mix; without
+    # it ffmpeg starves the main voice after the first clip (narration
+    # "stopped after two sentences" in every video until 2026-12-21)
+    filters.append("[voice]asplit=2[voice_main][voice_sc]")
+    filters.append("[bed][voice_sc]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[ducked]")
     sfx_labels = []
     for j,cue in enumerate(tl.get("sfx",[])):
         f = work/f"sfx_{j:02d}_{cue['name']}.wav"; write_wav(f, sfx(cue["name"]))
         inputs += ["-i", str(f)]; idx = nv+1+j
         v = min(max(cue.get("volume",0.3),0.05),0.6); ms=int(cue["at"]*1000)
         filters.append(f"[{idx}:a]volume={v},adelay={ms}|{ms}[s{j}]"); sfx_labels.append(f"[s{j}]")
-    mix_in = "[voice][ducked]"+"".join(sfx_labels)
+    mix_in = "[voice_main][ducked]"+"".join(sfx_labels)
     filters.append(f"{mix_in}amix=inputs={2+len(sfx_labels)}:normalize=0,"
         f"apad=whole_dur={total},atrim=0:{total},"
         f"afade=t=out:st={max(total-0.35,0)}:d=0.35,"
