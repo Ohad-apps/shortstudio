@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--multi-sample",action="store_true")
     ap.add_argument("--strict-spatial",action="store_true")
     ap.add_argument("--timeout",type=int,default=45)
+    ap.add_argument("--workers",type=int,default=4)
     a=ap.parse_args()
     vdir=Path(a.video_dir).resolve(); root=vdir.parent.parent  # repo root (fonts/ relative)
     tl=json.loads((vdir/"timeline.json").read_text(encoding="utf-8"))
@@ -77,36 +78,63 @@ def main():
         out=Path(a.out) if a.out else vdir/"out.mp4"
         master=vdir/"_audio"/"master.wav"
         nframes=int(total*fps)
-        if a.dump_frames:
-            fd=vdir/"_frames"; fd.mkdir(exist_ok=True)
-            for i in range(nframes):
-                page.evaluate("(t)=>window.setTime(t)",i/fps)
-                page.screenshot(path=str(fd/f"{i:05d}.png"))
-            src=["-framerate",str(fps),"-i",str(fd/"%05d.png")]
-            proc=None
-        else:
-            cmd=["ffmpeg","-y","-f","image2pipe","-framerate",str(fps),"-i","-",
-                 "-i",str(master),"-c:v","libx264","-pix_fmt","yuv420p","-crf","18",
-                 "-preset","medium","-c:a","aac","-b:a","192k","-shortest",
-                 "-movflags","+faststart",str(out)]
-            proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE)
-            src=None
         thumb_t=float(script.get("thumb_time",min(0.8,total/2)))
-        for i in range(nframes):
-            t=i/fps; page.evaluate("(t)=>window.setTime(t)",t)
-            png=page.screenshot(type="png")
-            if abs(t-thumb_t)<1/(2*fps): (vdir/"thumbnail.png").write_bytes(png)
-            if proc: proc.stdin.write(png)
-        browser.close(); srv.shutdown()
-        if proc:
+        workers=max(1,min(a.workers,8))
+        if a.dump_frames: workers=1
+        segdir=vdir/"_segments"; segdir.mkdir(exist_ok=True)
+        bounds=[(round(i*nframes/workers),round((i+1)*nframes/workers)) for i in range(workers)]
+        seg_errors=[]
+        def render_range(idx,start,end):
+            seg=segdir/f"seg{idx}.mp4"
+            if a.dump_frames:
+                fd=vdir/"_frames"; fd.mkdir(exist_ok=True)
+                with sync_playwright() as pw2:
+                    b2,pg2,e2=open_page(pw2,base,rel,a.timeout)
+                    pg2.evaluate("(tl)=>window.initTimeline(tl)",tl)
+                    pg2.wait_for_function("window.sceneReady===true",timeout=a.timeout*1000)
+                    for i in range(start,end):
+                        pg2.evaluate("(t)=>window.setTime(t)",i/fps)
+                        pg2.screenshot(path=str(fd/f"{i:05d}.png"))
+                    b2.close()
+                seg_errors.extend(e2); return None
+            cmd=["ffmpeg","-y","-f","image2pipe","-framerate",str(fps),"-i","-",
+                 "-an","-c:v","libx264","-pix_fmt","yuv420p","-crf","18",
+                 "-preset","veryfast",str(seg)]
+            proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+            with sync_playwright() as pw2:
+                b2,pg2,e2=open_page(pw2,base,rel,a.timeout)
+                pg2.evaluate("(tl)=>window.initTimeline(tl)",tl)
+                pg2.wait_for_function("window.sceneReady===true",timeout=a.timeout*1000)
+                for i in range(start,end):
+                    t=i/fps; pg2.evaluate("(t)=>window.setTime(t)",t)
+                    jpg=pg2.screenshot(type="jpeg",quality=92)
+                    if abs(t-thumb_t)<1/(2*fps):
+                        pg2.screenshot(path=str(vdir/"thumbnail.png"))
+                    proc.stdin.write(jpg)
+                b2.close()
+            seg_errors.extend(e2)
             proc.stdin.close(); err=proc.stderr.read().decode(errors="replace")
-            if proc.wait(): print(err[-2500:]); return 1
+            if proc.wait(): raise RuntimeError(f"segment {idx} ffmpeg: "+err[-800:])
+            return seg
+        browser.close()
+        import concurrent.futures as cf
+        with cf.ThreadPoolExecutor(max_workers=workers) as ex:
+            futs=[ex.submit(render_range,i,st,en) for i,(st,en) in enumerate(bounds) if en>st]
+            segs=[f.result() for f in futs]
+        srv.shutdown()
+        errors.extend(seg_errors)
+        if a.dump_frames:
+            r=subprocess.run(["ffmpeg","-y","-framerate",str(fps),"-i",str(vdir/"_frames"/"%05d.png"),
+                "-i",str(master),"-c:v","libx264","-pix_fmt","yuv420p","-crf","18",
+                "-preset","veryfast","-c:a","aac","-b:a","192k","-shortest",
+                "-movflags","+faststart",str(out)],capture_output=True,text=True)
         else:
-            r=subprocess.run(["ffmpeg","-y",*src,"-i",str(master),"-c:v","libx264",
-                "-pix_fmt","yuv420p","-crf","18","-preset","medium","-c:a","aac",
-                "-b:a","192k","-shortest","-movflags","+faststart",str(out)],
-                capture_output=True,text=True)
-            if r.returncode: print(r.stderr[-2500:]); return 1
+            lst=segdir/"list.txt"
+            lst.write_text("".join(f"file '{s.name}'\n" for s in segs))
+            r=subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
+                "-i",str(master),"-c:v","copy","-c:a","aac","-b:a","192k","-shortest",
+                "-movflags","+faststart",str(out)],capture_output=True,text=True)
+        if r.returncode: print(r.stderr[-2500:]); return 1
         if errors: print("WARNING console errors:",errors[:5])
         print(f"RENDER OK {out} frames={nframes} fps={fps} dur={total}")
         return 0
