@@ -70,5 +70,5 @@ tts_engine/audio_synth/render_video/visual_qa yourself — the workflow pipeline
 does that and feeds failures back as repair rounds. No probe/debug/measure
 scripts, no clip cleaning, no editing generated timeline.json or master.wav,
 no investigating platform scripts. If something in the platform looks broken,
-note it in your final summary and finish anyway. OpenCode runs are hard-capped
-(20 min create, 7 min repair); a finished imperfect video beats a killed one.
+note it in your final summary and finish anyway. A finished imperfect video
+beats a perfect investigation that never ends.
