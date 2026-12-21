@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1080,height=1920">
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+* { margin: 0; box-sizing: border-box }
+body { width: 1080px; height: 1920px; overflow: hidden; background: #050810; color: #fff;
+  font-family: Heebo, Rubik, Assistant, sans-serif; position: relative }
+#stage { position: absolute; inset: 0 }
+.scene { position: absolute; inset: 0; opacity: 0 }
+.scene canvas { display: block }
+.texts { position: absolute; inset: 0; pointer-events: none }
+#captions { position: absolute; left: 0; right: 0; bottom: 235px; padding: 0 64px; text-align: center;
+  font-size: 60px; font-weight: 700; line-height: 1.4; z-index: 10 }
+#captions .scrim { display: inline-block; background: rgba(0,0,0,0.5); border-radius: 24px; padding: 10px 28px }
+#captions .w { opacity: 0.55 }
+#captions .w.on { opacity: 1; color: #ffd166 }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="captions"><span class="scrim" id="cap"></span></div>
+<script>
+const W = 1080, H = 1920, PI2 = Math.PI * 2;
+let TL = null;
+const stage = document.getElementById('stage'), cap = document.getElementById('cap');
+const next = (() => { let s = 1234567; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; } })();
+const stars = [];
+for (let i = 0; i < 450; i++) stars.push({ x: next() * W, y: next() * H, r: next() * 1.5 + 0.5, p: next() * PI2 });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const fmt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+function spaceBg(ctx, t) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#020408'); g.addColorStop(0.5, '#070c18'); g.addColorStop(1, '#02040a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffffff';
+  for (const st of stars) {
+    ctx.globalAlpha = 0.3 + 0.7 * Math.abs(Math.sin(t * 1.5 + st.p));
+    ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, PI2); ctx.fill();
+  }
+  ctx.globalAlpha = 0.05;
+  for (let i = 0; i < 200; i++) {
+    const x = (i * 137) % W, y = (i * 97) % H;
+    if (Math.sin((x + y + t * 20)) > 0.88) { ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, 1.5, 1.5); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function globe(ctx, x, y, r, spin, mode) {
+  const g = ctx.createRadialGradient(x, y, r * 0.25, x, y, r);
+  g.addColorStop(0, mode === 'sun' ? '#9fc6ff' : '#3d6ea5');
+  g.addColorStop(1, '#051222');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, PI2); ctx.fill();
+  const ag = ctx.createRadialGradient(x, y, r, x, y, r * 1.22);
+  ag.addColorStop(0, 'rgba(120,175,240,0.22)'); ag.addColorStop(1, 'rgba(120,175,240,0)');
+  ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(x, y, r * 1.22, 0, PI2); ctx.fill();
+  ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
+  ctx.fillStyle = '#7aa07c';
+  const blobs = [
+    [0.42,-0.32,0.68,-0.18,0.82,0.08,0.86,0.35,0.72,0.58,0.52,0.70,0.38,0.55,0.48,0.15],
+    [-0.55,-0.05,-0.32,-0.42,-0.08,-0.50,0.10,-0.30,0.05,-0.05],
+    [-0.50,0.35,-0.32,0.65,-0.10,0.80,0.12,0.55,0.05,0.25,-0.05,0.05]
+  ];
+  for (const b of blobs) {
+    ctx.beginPath();
+    for (let i = 0; i < b.length; i += 2) {
+      if (i === 0) ctx.moveTo(b[i] * r, b[i + 1] * r);
+      else ctx.lineTo(b[i] * r, b[i + 1] * r);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  if (mode === 'night') {
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    for (let i = 0; i < 40; i++) {
+      const cx = x - r * 0.9 + next() * r * 1.8, cy = y - r * 0.9 + next() * r * 1.8;
+      const dx = cx - x, dy = cy - y;
+      if (dx * dx + dy * dy < r * r * 0.82) { ctx.beginPath(); ctx.arc(cx, cy, next() * 2 + 1, 0, PI2); ctx.fill(); }
+    }
+  }
+}
+
+function halfGlobe(ctx, x, y, r, left, mode) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left ? x - r : x, y - r, r, 2 * r);
+  ctx.clip();
+  globe(ctx, x, y, r, 0, mode);
+  ctx.restore();
+}
+
+function speedo(ctx, cx, cy, r, val, maxV) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#1e2a3a'; ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.arc(cx, cy, r, -0.92 * Math.PI, -0.08 * Math.PI); ctx.stroke();
+  const a = -0.92 * Math.PI + (clamp(val, 0, maxV) / maxV) * 0.84 * Math.PI;
+  ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.arc(cx, cy, r, -0.92 * Math.PI, a); ctx.stroke();
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
+  ctx.fillStyle = '#22d3ee'; ctx.fillRect(r - 14, -7, 12, 14);
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, PI2); ctx.fill();
+  ctx.restore();
+}
+
+function pole(ctx, x, y, s, up) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, 95 * s);
+  g.addColorStop(0, 'rgba(235,248,255,0.85)'); g.addColorStop(1, 'rgba(235,248,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, 180 * s, 100 * s, 0, 0, PI2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(x, y, 180 * s, 100 * s, 0, 0, PI2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  if (up) { ctx.beginPath(); ctx.moveTo(x, y + 90); ctx.lineTo(x, y - 8); ctx.moveTo(x - 8, y - 4); ctx.lineTo(x, y - 14); ctx.lineTo(x + 8, y - 4); ctx.stroke(); }
+  else { ctx.beginPath(); ctx.moveTo(x, y - 90); ctx.lineTo(x, y + 8); ctx.moveTo(x - 8, y + 4); ctx.lineTo(x, y + 14); ctx.lineTo(x + 8, y + 4); ctx.stroke(); }
+}
+
+function sunIcon(ctx, x, y) {
+  ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(x, y, 26, 0, PI2); ctx.fill();
+  ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * 32, y + Math.sin(a) * 32);
+    ctx.lineTo(x + Math.cos(a) * 46, y + Math.sin(a) * 46); ctx.stroke();
+  }
+}
+
+function moonIcon(ctx, x, y) {
+  ctx.fillStyle = '#c7d2e0'; ctx.beginPath(); ctx.arc(x, y, 26, 0, PI2); ctx.fill();
+  ctx.fillStyle = '#071a2e'; ctx.beginPath(); ctx.arc(x - 8, y - 6, 10, 0, PI2); ctx.fill();
+}
+
+function drawScene(sc, u, t, ctx) {
+  ctx.clearRect(0, 0, W, H);
+  spaceBg(ctx, t);
+  switch (sc.id) {
+    case 'hook':
+      globe(ctx, 430, 1040, 410, u * 0.45, 'day');
+      speedo(ctx, 870, 340, 165, ease(u / 1.0) * 1400, 1400);
+      break;
+    case 'speed':
+      globe(ctx, 340, 760, 250, u * 1.4, 'day');
+      break;
+    case 'fly':
+      globe(ctx, 540, 1020, 380, 0, 'day');
+      for (let i = 0; i < 6; i++) {
+        const d = i * 0.75;
+        if (u <= d) continue;
+        const x = 720 + (u - d) * 340;
+        if (x > W + 120) continue;
+        const y = 760 + i * 170 + Math.sin(u * 4 + i) * 18;
+        ctx.strokeStyle = 'rgba(174,195,214,0.35)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x - 55, y); ctx.lineTo(x - 10, y); ctx.stroke();
+        ctx.fillStyle = '#9fb3c8'; ctx.fillRect(x - 14, y - 52, 28, 52);
+        ctx.fillStyle = '#7ea0b8'; ctx.beginPath();
+        ctx.moveTo(x - 14, y - 52); ctx.lineTo(x, y - 66); ctx.lineTo(x + 14, y - 52); ctx.fill();
+        ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x - 22, y - 62); ctx.lineTo(x + 6, y - 62); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x + 6, y - 62); ctx.lineTo(x - 2, y - 54); ctx.lineTo(x + 6, y - 70); ctx.stroke();
+      }
+      break;
+    case 'wind':
+      globe(ctx, 540, 1540, 300, 0, 'day');
+      ctx.strokeStyle = 'rgba(150,185,225,0.45)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      for (let i = 0; i < 28; i++) {
+        const yy = 90 + i * 58 + Math.sin(u * 2 + i) * 35;
+        const xx = ((u * 420) + i * 155) % (W + 220) - 110;
+        ctx.beginPath(); ctx.moveTo(xx, yy); ctx.lineTo(xx + 150 * Math.cos(0.22), yy + 150 * Math.sin(0.22)); ctx.stroke();
+      }
+      break;
+    case 'poles':
+      globe(ctx, 540, 1000, 390, 0, 'day');
+      const pulse = 0.92 + 0.08 * Math.sin(u * 4);
+      pole(ctx, 540, 660, pulse, true);
+      pole(ctx, 540, 1340, pulse, false);
+      break;
+    case 'split':
+      halfGlobe(ctx, 540, 1000, 400, true, 'sun');
+      halfGlobe(ctx, 540, 1000, 400, false, 'night');
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(540, 590); ctx.lineTo(540, 1410); ctx.stroke();
+      sunIcon(ctx, 150, 230);
+      moonIcon(ctx, 930, 230);
+      break;
+    case 'calm':
+      globe(ctx, 540, 1000, 400, 0, 'day');
+      break;
+  }
+}
+
+function sceneTexts(sc, u) {
+  switch (sc.id) {
+    case 'hook':
+      return `<div style="position:absolute;left:50%;transform:translateX(-50%);top:195px;unicode-bidi:isolate;direction:ltr;font:800 115px 'JetBrains Mono',Heebo;color:#22d3ee;white-space:nowrap">${fmt(ease(u / 1.0) * 1400)}</div>
+<div style="position:absolute;left:50%;transform:translateX(-50%);top:350px;font:700 33px Heebo;color:#b8c6d8;text-align:center;max-width:620px">מהירות הסיבוב שלך כרגע</div>`;
+    case 'speed':
+      return `<div style="position:absolute;left:50%;transform:translateX(-50%);top:1085px;unicode-bidi:isolate;direction:ltr;font:800 130px 'JetBrains Mono',Heebo;color:#22d3ee;white-space:nowrap">${fmt(ease(u / 5.5) * 1670)}</div>
+<div style="position:absolute;left:50%;transform:translateX(-50%);top:1250px;font:700 34px Heebo;color:#b8c6d8;text-align:center;max-width:760px">אלף שש מאות שבעים קמ״ש — בקו המשווה</div>`;
+    case 'split':
+      return `<div style="position:absolute;left:160px;top:300px;font:800 48px Heebo;color:#ffd166">יום</div>
+<div style="position:absolute;right:160px;top:300px;font:800 48px Heebo;color:#9fb3c8">לילה</div>`;
+    case 'calm':
+      return `<div style="position:absolute;left:50%;transform:translateX(-50%);top:1070px;unicode-bidi:isolate;direction:ltr;font:800 110px Heebo;color:#e8eef7;white-space:nowrap">${(ease(u / 0.9) * 0.001).toFixed(3)}</div>
+<div style="position:absolute;left:50%;transform:translateX(-50%);top:1225px;font:700 36px Heebo;color:#b8c6d8;text-align:center">אלפית שנייה למאה שנה</div>`;
+    default:
+      return '';
+  }
+}
+
+window.initTimeline = function (tl) {
+  TL = tl;
+  stage.innerHTML = '';
+  tl.scenes.forEach(function (sc) {
+    const d = document.createElement('div');
+    d.className = 'scene';
+    d.id = 'scene-' + sc.id;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const tx = document.createElement('div');
+    tx.className = 'texts';
+    d.appendChild(cv);
+    d.appendChild(tx);
+    stage.appendChild(d);
+  });
+};
+
+document.fonts.ready.then(function () { window.sceneReady = true; });
+
+window.setTime = function (t) {
+  if (!TL) return;
+  let cur = null;
+  TL.scenes.forEach(function (sc) {
+    const el = document.getElementById('scene-' + sc.id);
+    const p = clamp((t - sc.start) / 0.35, 0, 1);
+    const out = clamp((sc.end - t) / 0.25, 0, 1);
+    const op = Math.min(p, out);
+    el.style.opacity = String(op);
+    el.style.transform = 'translateY(' + (1 - p) * 50 + 'px) scale(' + (0.96 + 0.04 * p) + ')';
+    if (t >= sc.start && t < sc.end) cur = sc;
+  });
+  if (cur) {
+    const ctx = document.getElementById('scene-' + cur.id).querySelector('canvas').getContext('2d');
+    drawScene(cur, t - cur.start, t, ctx);
+    document.getElementById('scene-' + cur.id).querySelector('.texts').innerHTML = sceneTexts(cur, t - cur.start);
+  } else {
+    cap.textContent = '';
+  }
+  TL.scenes.forEach(function (sc) {
+    if (sc !== cur) { document.getElementById('scene-' + sc.id).querySelector('.texts').textContent = ''; }
+  });
+  const sc = TL.scenes.find(function (s) { return t >= s.start && t < s.end; });
+  if (!sc) { cap.textContent = ''; return; }
+  const wi = sc.words.findIndex(function (w) { return t >= w.start && t < w.end; });
+  const idx = wi < 0 ? sc.words.length - 1 : wi;
+  const from = Math.floor(idx / 3) * 3;
+  cap.textContent = '';
+  const words = sc.words.slice(from, from + 3);
+  words.forEach(function (w, i) {
+    const sp = document.createElement('span');
+    sp.className = 'w' + (from + i === idx ? ' on' : '');
+    sp.style.unicodeBidi = 'isolate';
+    sp.textContent = w.text;
+    cap.appendChild(sp);
+    if (i < words.length - 1) cap.appendChild(document.createTextNode(' '));
+  });
+};
+
+window.getStageDiagnostics = function () {
+  return { mode: '2d', totalMeshes: 0, assetStatus: { procedural_stage: 'pure-2d' }, props: [] };
+};
+window.sceneReady = false;
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "title": "מה יקרה אם כדור הארץ יפסיק להסתובב?",
+  "slug": "earth-stops",
+  "language": "he-IL",
+  "direction": "rtl",
+  "voice": "he-IL-AvriNeural",
+  "rate": "+0%",
+  "pitch": "+0Hz",
+  "music_mood": "documentary-tension",
+  "music_volume": 0.11,
+  "aspect": "9:16",
+  "fps": 30,
+  "style": "pure 2D code-drawn, Hebrew RTL, dark space, countdown-to-disaster",
+  "thumb_time": 3.3,
+  "scenes": [
+    {"id": "hook", "start": 0.0, "end": 6.6, "narration": "אתה טס עכשיו באלף ארבע מאות קילומטר בשעה. מה יקרה אם זה ייפסק בבת אחת?", "tts_text": "אתה טס עכשיו באלף ארבע מאות קילומטר בשעה. מה יקרה אם זה ייפסק בבת אחת?", "visual_notes": "dark space with stars, large spinning Earth, speedometer at 1,400", "transition": "cut", "transition_sfx": "whoosh", "sfx": [{"name": "pop", "word_index": 0, "volume": 0.3}]},
+    {"id": "speed", "start": 6.6, "end": 12.2, "narration": "בקו המשווה המהירות היא אלף שש מאות שבעים קילומטר בשעה — מהר יותר מכדור של רובה.", "tts_text": "בקו המשווה המהירות היא אלף שש מאות שבעים קילומטר בשעה — מהר יותר מכדור של רובה.", "visual_notes": "huge kinetic number 1,670, Earth top-left spinning fast", "transition": "cut", "transition_sfx": "whoosh", "sfx": [{"name": "tick", "word_index": 0, "volume": 0.2}]},
+    {"id": "fly", "start": 12.2, "end": 18.2, "narration": "אם כדור הארץ יעצור, הכול ימשיך לטוס מזרחה: בניינים, מכוניות, ואתה.", "tts_text": "אם כדור הארץ יעצור, הכול ימשיך לטוס מזרחה: בניינים, מכוניות, ואתה.", "visual_notes": "Earth stopped, buildings and cars with arrows flying east", "transition": "cut", "transition_sfx": "whoosh_low"},
+    {"id": "wind", "start": 18.2, "end": 24.2, "narration": "רוחות של מאות קילומטרים בשעה יסחפו את פני השטח.", "tts_text": "רוחות של מאות קילומטרים בשעה יסחפו את פני השטח.", "visual_notes": "Earth bottom-center, wind streaks sweeping the surface", "transition": "cut", "sfx": [{"name": "whoosh", "word_index": 0, "volume": 0.25}]},
+    {"id": "poles", "start": 24.2, "end": 30.2, "narration": "האוקיינוסים ייזרקו לקטבים. יישארו שני אוקיינוסים בקטבים ויבשת אחת ענקית באמצע.", "tts_text": "האוקיינוסים ייזרקו לקטבים. יישארו שני אוקיינוסים בקטבים ויבשת אחת ענקית באמצע.", "visual_notes": "Earth center, white ocean blobs at both poles, mega-continent in the middle", "transition": "cut", "sfx": [{"name": "sub_drop", "word_index": 0, "volume": 0.3}]},
+    {"id": "split", "start": 30.2, "end": 36.8, "narration": "יום יימשך חצי שנה. וגם הלילה. צד אחד יישרף, הצד השני יקפא.", "tts_text": "יום יימשך חצי שנה. וגם הלילה. צד אחד יישרף, הצד השני יקפא.", "visual_notes": "Earth split: sun half vs moon night half, terminator line down the middle", "transition": "cut", "transition_sfx": "chime"},
+    {"id": "calm", "start": 36.8, "end": 45.0, "narration": "החדשות הטובות? זה לא יקרה. כדור הארץ מאט רק באלפית שנייה אחת למאה שנה.", "tts_text": "החדשות הטובות? זה לא יקרה. כדור הארץ מאט רק באלפית שנייה אחת למאה שנה.", "visual_notes": "calm Earth, small number 0.001, reassuring close", "transition": "cut", "sfx": [{"name": "chime", "word_index": 0, "volume": 0.25}]}
+  ]
+}
