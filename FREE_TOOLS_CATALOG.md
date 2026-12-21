@@ -6,11 +6,9 @@ Repo: Ohad-apps/shortstudio. All tools free/open-source/keyless unless noted.
   `opencode.json`: provider key `nvidia`, baseURL `https://integrate.api.nvidia.com/v1`,
   model IDs keep the provider prefix (`nvidia/moonshotai/kimi-k3.1-pro`
   as the OpenCode model string).
-- Kimi K3.1 Pro `moonshotai/kimi-k3.1-pro` (primary builder + visual critic since
-  2026-12-21; vision + reasoning_effort), Nemotron Super VL
-  `nvidia/nemotron-3.5-super-vl-120b-a12b` (fallback builder + critic fallback;
-  image input may 503). Workflow probes primary, falls back automatically.
-  Key via `secrets.NVIDIA_API_KEY` only.
+- Kimi K3.1 Pro `moonshotai/kimi-k3.1-pro` (only builder + visual critic since
+  2026-12-21; vision + reasoning_effort). No fallback model: workflow probes
+  Kimi and fails the job if unavailable. Key via `secrets.NVIDIA_API_KEY` only.
 - Polyfork (polyfork.dev): free low-poly 3D, MCP `https://polyfork.dev/mcp` no key,
   GLB at `/cdn/<id>.glb`. CC BY 4.0 credit; do not commit/redistribute model files.
   Enabled only with `polyfork` label.
