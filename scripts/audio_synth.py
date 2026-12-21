@@ -28,7 +28,10 @@ def noise(dur, lo=None, hi=None):
     x = rng.standard_normal(int(SR*dur))
     if lo or hi:
         btype = "bandpass" if lo and hi else ("highpass" if lo else "lowpass")
-        sos = butter(4, [v for v in (lo,hi) if v], btype=btype, fs=SR, output="sos")
+        # scalar Wn for low/highpass: a 1-element list crashes newer scipy
+        # ("only 0-dimensional arrays...") - boom/impact, found 2026-12-21
+        wn = (lo, hi) if lo and hi else (lo or hi)
+        sos = butter(4, wn, btype=btype, fs=SR, output="sos")
         x = sosfilt(sos, x)
     return x/np.max(np.abs(x)+1e-9)
 

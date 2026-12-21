@@ -143,9 +143,11 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git checkout -b "$BRANCH"
             run_oc() {
-              local auto=""
+              # hard cap per OpenCode run so a self-debugging loop cannot eat
+              # the whole 60m job; on cap, the pipeline proceeds as-is
+              local auto="" limit="${2:-1200}"
               opencode run --help 2>&1 | grep -q -- '--auto' && auto="--auto"
-              opencode run $auto "$(cat "$1")"
+              timeout --signal=TERM --kill-after=30 "$limit" opencode run $auto "$(cat "$1")"
             }
             if [ "$MODE" = "create" ]; then
               {
@@ -154,6 +156,7 @@ jobs:
                 echo "Copy templates/2d_starter.html as scene.html unless the Issue needs 3D (then 3d_starter.html)."
                 echo "Labels: ${ISSUE_LABELS:-none}. Polyfork ONLY with polyfork label; commons/media fetchers ONLY with those labels."
                 echo "Write script.json, scene.html, meta.json, publish_pack.md. Never touch workflows/scripts/templates/fonts/guides."
+                echo "ANTI-LOOP: write the 4 files and FINISH. Do NOT run tts_engine/audio_synth/render_video/visual_qa yourself - the workflow pipeline does that and feeds failures back. No probe/debug/measure scripts, no editing generated timeline.json/master.wav. Your run is hard-capped at 20 minutes."
                 echo "--- REQUEST ---"
                 printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY"
               } > /tmp/prompt.txt
@@ -237,10 +240,10 @@ jobs:
                 set_model "$FALLBACK_MODEL"
                 cp opencode.json /tmp/platform-snapshot/opencode.json
               fi
-              { echo "Fix the QA failures below for $VDIR with the smallest possible diff. Only edit $VDIR/."
+              { echo "Fix the QA failures below for $VDIR with the smallest possible diff. Only edit $VDIR/. ANTI-LOOP: edit source files only (script.json/scene.html), never generated timeline.json, no probe scripts, do not re-run the pipeline yourself. Hard-capped at 7 minutes."
                 echo "exit codes: tts=$tts_code audio=$audio_code check=$check_code qa=$qa_code"
                 tail -n 80 /tmp/tts.log /tmp/audio.log /tmp/check.log /tmp/qa.log; } > /tmp/repair.txt
-              run_oc /tmp/repair.txt || true
+              run_oc /tmp/repair.txt 420 || true
               protect_platform
             done
             python scripts/render_video.py "$VDIR" --fps "$FPS"
