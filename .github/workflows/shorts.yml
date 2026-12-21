@@ -154,13 +154,13 @@ jobs:
                 echo "Copy templates/2d_starter.html as scene.html unless the Issue needs 3D (then 3d_starter.html)."
                 echo "Labels: ${ISSUE_LABELS:-none}. Polyfork ONLY with polyfork label; commons/media fetchers ONLY with those labels."
                 echo "Write script.json, scene.html, meta.json, publish_pack.md. Never touch workflows/scripts/templates/fonts/guides."
-                echo "ANTI-LOOP: write the 4 files and FINISH. Do NOT run tts_engine/audio_synth/render_video/visual_qa yourself - the workflow pipeline does that and feeds failures back. No probe/debug/measure scripts, no editing generated timeline.json/master.wav."
+                echo "Never git add/commit - the workflow commits. ANTI-LOOP: write the 4 files and FINISH. Do NOT run tts_engine/audio_synth/render_video/visual_qa yourself - the workflow pipeline does that and feeds failures back. No probe/debug/measure scripts, no editing generated timeline.json/master.wav."
                 echo "--- REQUEST ---"
                 printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY"
               } > /tmp/prompt.txt
               run_oc /tmp/prompt.txt || true
               protect_platform
-              VDIR=$(git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#' | sort -u | head -1)
+              VDIR=$({ git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#'; git diff --name-only origin/main...HEAD -- videos/ 2>/dev/null | sed -E 's#^videos/([^/]+)/.*#videos/\1#'; } | sort -u | head -1)
               if { [ -z "$VDIR" ] || [ ! -f "$VDIR/script.json" ]; } \
                  && [ "$MODEL" = "$PRIMARY_MODEL" ] && [ "$(probe "$FALLBACK_MODEL")" = "200" ]; then
                 echo "No script.json from primary; retrying creation with fallback $FALLBACK_MODEL"
@@ -168,7 +168,7 @@ jobs:
                 cp opencode.json /tmp/platform-snapshot/opencode.json
                 run_oc /tmp/prompt.txt || true
                 protect_platform
-                VDIR=$(git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#' | sort -u | head -1)
+                VDIR=$({ git status --porcelain videos/ | sed -E 's#^...videos/([^/]+)/.*#videos/\1#'; git diff --name-only origin/main...HEAD -- videos/ 2>/dev/null | sed -E 's#^videos/([^/]+)/.*#videos/\1#'; } | sort -u | head -1)
               fi
               [ -n "$VDIR" ] && [ -f "$VDIR/script.json" ] || { echo "OpenCode created no video"; return 1; }
             else

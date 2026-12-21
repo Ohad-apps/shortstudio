@@ -18,7 +18,10 @@ FAMILIES = {"Heebo": ("Heebo", "Heebo:wght@400;700;800"),
  "SpaceGrotesk": ("Space Grotesk", "Space+Grotesk:wght@400;700"),
  "JetBrainsMono": ("JetBrains Mono", "JetBrains+Mono:wght@400;700")}
 SUBSETS = ("hebrew", "latin-ext", "latin")
-UA = {"User-Agent": "Mozilla/5.0 Chrome/120 Safari/537.36"}
+# Full browser UA: a minimal one makes Google serve TTF with no subset
+# comments, so every family failed "no needed subsets" (found 2026-12-21)
+UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
 
 
 def parse_font_faces(css):
