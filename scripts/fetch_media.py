@@ -20,7 +20,9 @@ def candidates(source, query, count):
         for p in (d.get("query",{}).get("pages") or {}).values():
             ii=(p.get("imageinfo") or [{}])[0]; md=ii.get("extmetadata") or {}
             lic=(md.get("LicenseShortName") or {}).get("value","")
-            if not re.search(r"public domain|cc0|cc.by",lic,re.I): continue
+            # free/commercial-safe only: public domain, CC0, CC BY / BY-SA (no NC/ND)
+            if not re.search(r"public domain|cc0|cc by(?!-nc|-nd)",lic,re.I): continue
+            if re.search(r"-nc|-nd|noncommercial|no derivatives",lic,re.I): continue
             out.append({"url":ii.get("thumburl") or ii.get("url"),"title":p.get("title",""),
               "author":re.sub("<[^>]+>","",(md.get("Artist") or {}).get("value","")),
               "license":lic,"page":ii.get("descriptionurl","")})
@@ -31,7 +33,7 @@ def candidates(source, query, count):
             if links: out.append({"url":links[0]["href"],"title":data.get("title",""),
               "author":"NASA","license":"Public domain (NASA)","page":data.get("nasa_id","")})
     elif source=="met":
-        d=get_json(f"https://collectionapi.metmuseum.org/public/collection/v1/search?q={q}&hasImages=true")
+        d=get_json(f"https://collectionapi.metmuseum.org/public/collection/v1.1/search?q={q}&hasImages=true&offset=0&limit={count*3}")
         for oid in (d.get("objectIDs") or [])[:count*3]:
             o=get_json(f"https://collectionapi.metmuseum.org/public/collection/v1/objects/{oid}")
             if o.get("isPublicDomain") and o.get("primaryImage"):
@@ -82,7 +84,7 @@ def fetch(source, query, count, outdir, clean=False):
         fn=f"{source}-{name}-{h[:6]}.jpg"; im.save(outdir/fn,quality=88)
         manifest.append({"filename":fn,"source":source,"title":c["title"],
           "author":c["author"],"license":c["license"],
-          "attribution_required":bool(re.search(r"cc.by(?!.*nc)",c["license"],re.I))
+          "attribution_required":bool(re.search(r"cc[ -]by",c["license"],re.I))
             and "cc0" not in c["license"].lower(),
           "url":c["url"],"page":c.get("page",""),
           "width":im.size[0],"height":im.size[1],

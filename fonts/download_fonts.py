@@ -1,28 +1,93 @@
 #!/usr/bin/env python3
 """Download open-license fonts (OFL) from Google Fonts into fonts/ as woff2.
-Run once in CI, cached by Actions. Local @font-face in fonts.css; if a file is
-missing the browser falls back to system fonts (QA warns via fonts.ready check)."""
+
+Google Fonts CSS returns one @font-face block per unicode-range subset
+(hebrew, latin-ext, latin, ...) and weight. Downloading only one URL drops
+the Hebrew glyphs, so parse every block, fetch the needed subsets, and
+generate fonts.css with matching @font-face + unicode-range rules.
+Run once in CI, cached by Actions. Missing files fall back to system fonts.
+"""
 import re, sys, urllib.request
 from pathlib import Path
-FAMILIES = {"Heebo":"Heebo:wght@400;700;800","Rubik":"Rubik:wght@400;700;800",
- "Assistant":"Assistant:wght@400;700;800","SecularOne":"Secular+One",
- "Inter":"Inter:wght@400;700;800","SpaceGrotesk":"Space+Grotesk:wght@400;700",
- "JetBrainsMono":"JetBrains+Mono:wght@400;700"}
-UA={"User-Agent":"Mozilla/5.0 Chrome/120 Safari/537.36"}
+
+FAMILIES = {"Heebo": ("Heebo", "Heebo:wght@400;700;800"),
+ "Rubik": ("Rubik", "Rubik:wght@400;700;800"),
+ "Assistant": ("Assistant", "Assistant:wght@400;700;800"),
+ "SecularOne": ("Secular One", "Secular+One"),
+ "Inter": ("Inter", "Inter:wght@400;700;800"),
+ "SpaceGrotesk": ("Space Grotesk", "Space+Grotesk:wght@400;700"),
+ "JetBrainsMono": ("JetBrains Mono", "JetBrains+Mono:wght@400;700")}
+SUBSETS = ("hebrew", "latin-ext", "latin")
+UA = {"User-Agent": "Mozilla/5.0 Chrome/120 Safari/537.36"}
+
+
+def parse_font_faces(css):
+    """Parse Google Fonts CSS into [{subset, family, style, weight, url, range}]."""
+    out = []
+    for subset, block in re.findall(
+            r"/\*\s*([\w-]+)\s*\*/\s*@font-face\s*\{(.*?)\}", css, re.S):
+        def field(name):
+            m = re.search(name + r":\s*([^;]+);", block)
+            return m.group(1).strip() if m else ""
+        url = re.search(r"url\((https://[^)]+\.woff2)\)", block)
+        if not url:
+            continue
+        out.append({"subset": subset,
+                    "family": field("font-family").strip("'\""),
+                    "style": field("font-style") or "normal",
+                    "weight": field("font-weight") or "400",
+                    "url": url.group(1),
+                    "range": field("unicode-range")})
+    return out
+
+
+def fetch(url):
+    return urllib.request.urlopen(
+        urllib.request.Request(url, headers=UA), timeout=30).read()
+
+
 def main():
-    here=Path(__file__).parent; ok=0
-    for name,fam in FAMILIES.items():
-        dest=here/f"{name}.woff2"
-        if dest.exists() and dest.stat().st_size>5000: ok+=1; continue
+    here = Path(__file__).parent
+    css_rules, ok = [], 0
+    for name, (family, query) in FAMILIES.items():
         try:
-            css=urllib.request.urlopen(urllib.request.Request(
-              f"https://fonts.googleapis.com/css2?family={fam}&display=swap",headers=UA),
-              timeout=30).read().decode()
-            urls=re.findall(r"url\((https://[^)]+\.woff2)\)",css)
-            if not urls: raise RuntimeError("no woff2 in css")
-            data=urllib.request.urlopen(urllib.request.Request(urls[-1],headers=UA),timeout=30).read()
-            dest.write_bytes(data); ok+=1; print("font",name,len(data))
-        except Exception as e: print("font FAIL",name,e)
+            faces = [f for f in parse_font_faces(fetch(
+                f"https://fonts.googleapis.com/css2?family={query}&display=swap"
+            ).decode()) if f["subset"] in SUBSETS]
+            if not faces:
+                raise RuntimeError("no needed subsets in css")
+            got = set()
+            for f in faces:
+                # weight in the filename: subsets repeat per weight
+                dest = here / f"{name}-{f['subset']}-{f['weight']}.woff2"
+                if not (dest.exists() and dest.stat().st_size > 1000):
+                    dest.write_bytes(fetch(f["url"]))
+                got.add(f["subset"])
+                css_rules.append(
+                    f"@font-face{{font-family:'{family}';"
+                    f"src:url('./{dest.name}') format('woff2');"
+                    f"font-style:{f['style']};font-weight:{f['weight']};"
+                    f"font-display:swap;unicode-range:{f['range']}}}")
+            if "latin" not in got:
+                raise RuntimeError(f"latin subset missing, got {sorted(got)}")
+            ok += 1
+            print("font", name, sorted(got))
+        except Exception as e:
+            print("font FAIL", name, e)
+            legacy = here / f"{name}.woff2"  # clean fallback to old single file
+            if legacy.exists() and legacy.stat().st_size > 5000:
+                css_rules.append(
+                    f"@font-face{{font-family:'{family}';"
+                    f"src:url('./{legacy.name}') format('woff2');font-display:swap}}")
+                ok += 1
+    if css_rules:
+        (here / "fonts.css").write_text(
+            "/* Generated by download_fonts.py: per-subset @font-face rules "
+            "(hebrew + latin-ext + latin). */\n" + "\n".join(css_rules) + "\n",
+            encoding="utf-8")
     print(f"fonts ready {ok}/{len(FAMILIES)}")
-    return 0 if ok>=4 else 1
-if __name__=="__main__": sys.exit(main())
+    return 0 if ok >= 4 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

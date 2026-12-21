@@ -1,7 +1,8 @@
 // Polyfork loader with timeout + procedural fallback. Only used with `polyfork` label.
 // Usage: const obj = await loadPolyfork(THREE, 'asset-id', () => fallbackMesh());
 window.__polyforkStatus = { requested: [], loaded: [], failed: [] };
-async function loadPolyfork(THREE, assetId, makeFallback, timeoutMs = 8000) {
+// NOTE: /cdn/<id>.glb URL pattern is UNVERIFIED until confirmed via Polyfork MCP.
+export async function loadPolyfork(THREE, assetId, makeFallback, timeoutMs = 8000) {
   window.__polyforkStatus.requested.push(assetId);
   try {
     const ctrl = new AbortController();

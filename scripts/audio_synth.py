@@ -77,7 +77,7 @@ def bed(mood, dur):
         while pos < dur:
             i0=int(pos*SR); seg=tone(65,0.18,slide=45)*env(int(SR*0.18),0.005,0.16)*0.35
             x[i0:i0+len(seg)] += seg[:max(0,n-i0)]; pos += beat
-    fade=int(SR*0.8); x[:fade]*=np.linspace(0,1,fade); x[-fade:]*=np.linspace(1,0,fade)
+    fade=min(int(SR*0.8),n//2); x[:fade]*=np.linspace(0,1,fade); x[-fade:]*=np.linspace(1,0,fade)
     return (x/np.max(np.abs(x)+1e-9)*0.8).astype(np.float32)
 
 def write_wav(path, x):

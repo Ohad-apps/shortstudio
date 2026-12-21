@@ -26,6 +26,7 @@ window.initTimeline=function(tl){TL=tl;stage.innerHTML='';
     d.querySelector('.big').textContent=sc.visual_notes||sc.narration;stage.appendChild(d);});
   window.sceneReady=true;};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 window.setTime=function(t){if(!TL)return;
   TL.scenes.forEach(sc=>{const el=document.getElementById('scene-'+sc.id);
     const p=clamp((t-sc.start)/0.35,0,1), out=clamp((sc.end-t)/0.25,0,1);
@@ -37,7 +38,7 @@ window.setTime=function(t){if(!TL)return;
   const wi=sc.words.findIndex(w=>t>=w.start&&t<w.end);
   const idx=wi<0?sc.words.length-1:wi, from=Math.floor(idx/3)*3;
   cap.innerHTML=sc.words.slice(from,from+3).map((w,i)=>
-    `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${w.text}</span>`).join(' ');};
+    `<span class="w${from+i===idx?' on':''}" style="unicode-bidi:isolate">${esc(w.text)}</span>`).join(' ');};
 window.getStageDiagnostics=()=>({mode:'2d',totalMeshes:0,
   assetStatus:{procedural_stage:'pure-2d'},props:[]});
 window.sceneReady=false;
