@@ -1,0 +1,14 @@
+{
+  "title": "מה יקרה אם כדור הארץ יפסיק להסתובב?",
+  "slug": "earth-stops",
+  "language": "he-IL",
+  "direction": "rtl",
+  "voice": "he-IL-AvriNeural",
+  "aspect": "9:16",
+  "fps": 30,
+  "duration_s": 45,
+  "scenes": 7,
+  "style": "pure 2D code-drawn",
+  "music_mood": "documentary-tension",
+  "music_volume": 0.11
+}
