@@ -131,15 +131,12 @@ def critic(vdir, script, brief):
       "unreadable typography. Judge only what the frames show; do not assume audio. "
       "Reply ONLY JSON. Brief: "+(brief or "")[:1500]+" Script: "+
       json.dumps(script,ensure_ascii=False)[:3000])
-    for model in ("moonshotai/kimi-k3.1-pro","nvidia/nemotron-3.5-super-vl-120b-a12b"):
+    for model in ("moonshotai/kimi-k3.1-pro",):  # Kimi only, no fallback (Ohad 2026-12-21)
         payload={"model":model,
           "messages":[{"role":"user","content":[{"type":"text","text":prompt},
             {"type":"image_url","image_url":{"url":"data:image/png;base64,"+b64}}]}],
           "max_tokens":2000,"temperature":0.2}
-        if model.startswith("moonshotai/"):
-            payload["reasoning_effort"]="low"
-        else:
-            payload["chat_template_kwargs"]={"enable_thinking":False}
+        payload["reasoning_effort"]="low"
         req=urllib.request.Request("https://integrate.api.nvidia.com/v1/chat/completions",
           data=json.dumps(payload).encode(),
           headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"})
@@ -149,8 +146,8 @@ def critic(vdir, script, brief):
             print(f"critic model: {model}")
             return json.loads(txt[txt.index("{"):txt.rindex("}")+1])
         except Exception as e:
-            print(f"critic {model} unavailable: {e}")
-    print("critic unavailable, skipping"); return None
+            print(f"Kimi critic failed: {e}")
+    print("Kimi critic failed: no result (no fallback model)"); return None
 
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("video_dir")
