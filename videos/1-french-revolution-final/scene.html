@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1080,height=1920">
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+* {margin:0; box-sizing:border-box}
+body {width:1080px; height:1920px; overflow:hidden; background:#0a0f12; color:#f0f2f5;
+ font-family:Heebo,Rubik,Assistant,sans-serif; position:relative}
+body::after {content:""; position:absolute; inset:0;
+ background-image:url("data:image/svg+xml,%3Csvg width='100' height='100' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E"); opacity:0.35; pointer-events:none; z-index:2}
+#stage {position:absolute; inset:0; z-index:1}
+.scene {position:absolute; inset:0; opacity:0; pointer-events:none}
+.scene .bg {position:absolute; inset:0}
+.layer {position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; padding-top:170px}
+.score {position:absolute; left:50%; top:62px; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; gap:26px; z-index:5}
+.team {font-size:28px; font-weight:800; letter-spacing:3px; text-transform:uppercase; width:150px; text-align:center}
+.team.a {color:#e8b94b}
+.team.p {color:#dc2626}
+.scorebug {font-size:80px; font-weight:900; color:#fff; font-variant-numeric:tabular-nums; font-family:JetBrains Mono,monospace; text-shadow:0 0 22px rgba(0,0,0,.6)}
+.timer {font-size:15px; color:#8ba4c0; letter-spacing:1px}
+.graph {position:absolute; left:300px; top:1180px; width:460px; height:180px; z-index:4; opacity:.45}
+.graph .axis {position:absolute; left:0; bottom:0; width:460px; height:1px; background:#334155}
+.graph .bar {position:absolute; bottom:0; width:26px; background:#22d3ee; transform-origin:bottom; opacity:.85}
+.graph .bar.ghost {background:#1e3a5c; opacity:.5}
+.gauge {position:absolute; left:10px; top:8px; font-size:13px; color:#93c5fd; letter-spacing:2px; text-transform:uppercase}
+#captions {position:absolute; left:0; right:0; bottom:235px; padding:0 64px; text-align:center;
+ font-size:56px; font-weight:700; line-height:1.35; z-index:12}
+#captions .scrim {display:inline-block; background:rgba(0,0,0,.52); border-radius:20px; padding:10px 26px}
+#captions .w {opacity:.48} #captions .w.on {opacity:1; color:#f2b84b}
+</style></head><body>
+<div id="stage">
+  <div class="score"><div class="team a">Aristocracy</div><div class="scorebug" id="score">0&ndash;0</div><div class="team p">The People</div></div>
+  <div class="timer" id="clock">MATCH CLOCK &nbsp;0:00</div>
+  <div class="graph"><div class="axis"></div><div class="gauge">PEOPLE MOMENTUM</div></div>
+</div>
+<div id="captions"><span class="scrim" id="cap"></span></div>
+<script>
+let TL=null;
+const stage=document.getElementById('stage'), cap=document.getElementById('cap');
+const scoreEl=document.getElementById('score'), clockEl=document.getElementById('clock');
+const W=1080,H=1920;
+const EASE=p=>1-Math.pow(1-p,3);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const tri=(p)=>1-Math.abs(2*p-1);
+const SCORES=["0&ndash;0","2&ndash;0","2&ndash;1","2&ndash;3","2&ndash;4","4&ndash;4","2&ndash;4"];
+const MOMENTUM=[10,25,40,80,90,55,95];
+const PALS=[
+  {bg:"#070a12",ink:"#f0e3b8",acc:"#e8b94b"},
+  {bg:"#0f1626",ink:"#eef2f5",acc:"#e8b94b"},
+  {bg:"#0b1d3b",ink:"#eef2f5",acc:"#ef4444"},
+  {bg:"#4c2115",ink:"#f0f2f5",acc:"#f59e0b"},
+  {bg:"#061a28",ink:"#eef2f5",acc:"#22d3ee"},
+  {bg:"#07050a",ink:"#e8e8e8",acc:"#dc2626"},
+  {bg:"#0a0f12",ink:"#f0f2f5",acc:"#f2b84b"}];
+const IMG=["assets/commons/commons-file-main-fa-ade-palace-of-versailles-cour-royale--342f0d.jpg",
+ "assets/commons/commons-file-bastille-july-1789-png-6f5081.jpg",
+ null,
+ null,
+ null,
+ null,
+ "assets/commons/commons-file-david-napoleon-crossing-the-alps-malmaison1-j-e0916b.jpg"];
+const IMG2=[null,null,null,null,null,null,"assets/commons/commons-file-jacques-louis-david-the-emperor-napoleon-in-h-f13ab5.jpg"];
+const CREDIT=["Versailles: Wikimedia Commons (public domain)",
+ "Bastille July 1789: Wikimedia Commons (CC0)",
+ null,null,null,null,
+ "Napoleon crossing the Alps, J.-L. David: Wikimedia Commons (public domain)",
+ "Napoleon in His Study, J.-L. David: Wikimedia Commons (public domain)"];
+
+function buildScene(i){
+  const d=document.createElement('div'); d.className='scene'; d.id='scene-'+('scene'+(i+1));
+  d.style.backgroundColor=PALS[i].bg; d.style.color=PALS[i].ink;
+  const lay=document.createElement('div'); lay.className='layer';
+  const acc=PALS[i].acc;
+  const big=document.createElement('div'); big.id='s'+(i+1)+'big'; big.style.fontSize='110px'; big.style.fontWeight='900'; big.style.textTransform='uppercase'; big.style.letterSpacing='2px'; big.style.opacity=0; big.style.transition='none';
+  const sub=document.createElement('div'); sub.id='s'+(i+1)+'sub'; sub.style.fontSize='34px'; sub.style.letterSpacing='4px'; sub.style.color=acc; sub.style.opacity=0;
+  const line=document.createElement('div'); line.id='s'+(i+1)+'line'; line.style.fontSize='22px'; line.style.color='#93b0c8'; line.style.opacity=0;
+  big.style.position='absolute'; sub.style.position='absolute'; line.style.position='absolute';
+  lay.appendChild(big); lay.appendChild(sub); lay.appendChild(line);
+  // image container
+  const imgCont=document.createElement('div'); imgCont.id='s'+(i+1)+'imgcont'; imgCont.style.position='absolute'; imgCont.style.overflow='hidden';
+  const img=document.createElement('img'); img.id='s'+(i+1)+'img'; img.style.display='block'; img.style.width='100%'; img.style.height='100%'; img.style.objectFit='cover';
+  img.onerror=function(){const p=this.parentNode; if(p){const ph=document.createElement('div'); ph.style.position='absolute';ph.style.inset='0';ph.style.background=acc;ph.style.color='#000';ph.style.fontWeight='800';ph.style.display='flex';ph.style.alignItems='center';ph.style.justifyContent='center';ph.style.fontSize='16px';ph.textContent='archival image unavailable \u2014 broadcast graphic'; p.replaceChild(ph,this);}};
+  img.onload=function(){this.style.opacity=1;};
+  img.style.opacity=0; imgCont.appendChild(img); lay.appendChild(imgCont);
+  const credit=document.createElement('div'); credit.id='s'+(i+1)+'credit'; credit.style.position='absolute'; credit.style.fontSize='14px'; credit.style.color='rgba(255,255,255,.42)'; credit.style.opacity=0; lay.appendChild(credit);
+  d.appendChild(lay); stage.appendChild(d);
+  return {el:d,big,sub,line,img,imgCont,credit};
+}
+const SCENES=[];
+for(let i=0;i<7;i++) SCENES.push(buildScene(i));
+let ready={fonts:false,imgs:false};
+function tryReady(){ if(!window.sceneReady&&ready.fonts&&ready.imgs) window.sceneReady=true; }
+
+// ---------- scene-specific geometry ----------
+const S2=SCENES[1]; S2.imgCont.style.left='200px'; S2.imgCont.style.top='300px'; S2.imgCont.style.width='660px'; S2.imgCont.style.height='760px'; S2.img.src=IMG[0];
+const S3=SCENES[2]; S3.big.textContent='TENNIS COURT OATH'; S3.big.style.top='650px'; S3.big.style.left='50%'; S3.big.style.transform='translateX(-50%)';
+S3.sub.textContent='20 JUNE 1789'; S3.sub.style.top='830px'; S3.sub.style.left='50%'; S3.sub.style.transform='translateX(-50%)';
+S3.line.textContent='THE THIRD ESTATE IS LOCKED OUT \u2014 SO THEY STAY ON THE PITCH'; S3.line.style.top='930px'; S3.line.style.left='50%'; S3.line.style.transform='translateX(-50%)'; S3.line.style.textAlign='center'; S3.line.style.maxWidth='860px';
+const S4=SCENES[3]; S4.imgCont.style.left='220px'; S4.imgCont.style.top='340px'; S4.imgCont.style.width='640px'; S4.imgCont.style.height='700px'; S4.img.src=IMG[1];
+S4.big.textContent='14.07.1789'; S4.big.style.top='1090px'; S4.big.style.left='50%'; S4.big.style.transform='translateX(-50%)';
+const flash=document.createElement('div'); flash.id='flash'; flash.style.position='absolute'; flash.style.inset='0'; flash.style.background='#fff'; flash.style.opacity=0; flash.style.pointerEvents='none'; flash.style.zIndex='9'; stage.appendChild(flash);
+const S5=SCENES[4]; S5.big.textContent='PARIS'; S5.big.style.top='560px'; S5.big.style.left='50%'; S5.big.style.transform='translateX(-50%)';
+S5.sub.textContent='DECLARATION OF THE RIGHTS OF MAN'; S5.sub.style.top='760px'; S5.sub.style.left='50%'; S5.sub.style.transform='translateX(-50%)';
+S5.line.textContent='KING DRAGGED BACK TO PARIS \u2014 MONARCHY ABOLISHED'; S5.line.style.top='1010px'; S5.line.style.left='50%'; S5.line.style.transform='translateX(-50%)'; S5.line.style.textAlign='center'; S5.line.style.maxWidth='860px';
+const S6=SCENES[5]; S6.big.textContent='REIGN OF TERROR'; S6.big.style.top='520px'; S6.big.style.left='50%'; S6.big.style.transform='translateX(-50%)';
+const blade=document.createElement('div'); blade.id='blade'; blade.style.position='absolute'; blade.style.left='50%'; blade.style.transform='translateX(-50%)'; blade.style.width='46px'; blade.style.height='260px'; blade.style.background=PALS[5].acc; blade.style.top='540px'; stage.appendChild(blade);
+const rope=document.createElement('div'); rope.id='rope'; rope.style.position='absolute'; rope.style.left='50%'; rope.style.transform='translateX(-50%)'; rope.style.width='3px'; rope.style.height='300px'; rope.style.background='rgba(220,38,38,.35)'; rope.style.top='240px'; stage.appendChild(rope);
+const S6names=document.createElement('div'); S6names.id='s6names'; S6names.style.position='absolute'; S6names.style.left='50%'; S6names.style.transform='translateX(-50%)'; S6names.style.top='1280px'; S6names.style.fontSize='30px'; S6names.style.letterSpacing='4px'; S6names.style.color='rgba(220,38,38,.7)'; S6names.textContent='ROBESPIERRE   DANTON   DESMOULINS'; S6names.style.opacity=0; stage.appendChild(S6names);
+const S7=SCENES[6]; S7.imgCont.style.left='60px'; S7.imgCont.style.top='180px'; S7.imgCont.style.width='380px'; S7.imgCont.style.height='640px'; S7.img.src=IMG[6];
+S7.img2cont=document.createElement('div'); S7.img2cont.style.position='absolute'; S7.img2cont.style.overflow='hidden'; S7.img2cont.style.left='700px'; S7.img2cont.style.top='1050px'; S7.img2cont.style.width='320px'; S7.img2cont.style.height='540px';
+const img2=document.createElement('img'); img2.style.display='block'; img2.style.width='100%'; img2.style.height='100%'; img2.style.objectFit='cover'; img2.src=IMG2[6]; img2.onerror=S7.img.onerror; img2.style.opacity=0; S7.img2cont.appendChild(img2); S7.el.appendChild(S7.img2cont);
+S7.big.textContent='FINAL SCORE'; S7.big.style.top='290px'; S7.big.style.left='640px'; S7.big.style.transform='none'; S7.big.style.textAlign='left'; S7.big.style.fontSize='42px';
+S7.sub.textContent='ARISTOCRACY   2   \u2014   4   THE PEOPLE'; S7.sub.style.top='390px'; S7.sub.style.left='640px'; S7.sub.style.transform='none'; S7.sub.style.textAlign='left'; S7.sub.style.fontSize='78px'; S7.sub.style.fontWeight='900'; S7.sub.style.color='#fff'; S7.sub.style.letterSpacing='2px';
+S7.line.textContent='THE PEOPLE WIN THE MATCH \u2014 UPSET OF THE CENTURY'; S7.line.style.top='510px'; S7.line.style.left='640px'; S7.line.style.transform='none'; S7.line.style.textAlign='left'; S7.line.style.maxWidth='380px';
+const endTitle=document.createElement('div'); endTitle.id='endtitle'; endTitle.style.position='absolute'; endTitle.style.left='640px'; endTitle.style.top='1290px'; endTitle.style.fontSize='64px'; endTitle.style.fontWeight='900'; endTitle.style.textTransform='uppercase'; endTitle.style.color='#f2b84b'; endTitle.style.maxWidth='390px'; endTitle.style.lineHeight='1.15'; endTitle.textContent='THE FRENCH REVOLUTION'; endTitle.style.opacity=0; S7.el.appendChild(endTitle);
+const endLine=document.createElement('div'); endLine.id='endline'; endLine.style.position='absolute'; endLine.style.left='640px'; endLine.style.top='1500px'; endLine.style.fontSize='32px'; endLine.style.lineHeight='1.45'; endLine.style.color='#f0f2f5'; endLine.style.maxWidth='390px'; endLine.textContent='\u201cThey won the revolution \u2014 then handed it to an emperor.\u201d'; endLine.style.opacity=0; S7.el.appendChild(endLine);
+
+// lower thirds (name plates)
+const lt=document.createElement('div'); lt.id='lowerthird'; lt.style.position='absolute'; lt.style.left='50%'; lt.style.transform='translateX(-50%)'; lt.style.top='1440px'; lt.style.textAlign='center'; lt.style.opacity=0; stage.appendChild(lt);
+const ltMain=document.createElement('div'); ltMain.id='ltmain'; ltMain.style.fontSize='34px'; ltMain.style.fontWeight='900'; ltMain.style.textTransform='uppercase'; ltMain.style.color='#fff'; lt.appendChild(ltMain);
+const ltSub=document.createElement('div'); ltSub.id='ltsub'; ltSub.style.fontSize='20px'; ltSub.style.letterSpacing='3px'; ltSub.style.color=PALS[1].acc; lt.appendChild(ltSub);
+
+// momentum bars
+const bars=[];
+for(let i=0;i<7;i++){
+  const b=document.createElement('div'); b.className='bar ghost'; b.style.left=(300+i*66)+'px'; b.style.height='0px'; document.querySelector('.graph').appendChild(b);
+  const g=document.createElement('div'); g.className='bar'; g.style.left=(300+i*66)+'px'; g.style.height='0px'; document.querySelector('.graph').appendChild(g);
+  bars.push({ghost:b,el:g,value:MOMENTUM[i]});
+}
+
+function setColor(el,c){el.style.color=c;}
+function show(el,p){el.style.opacity=String(clamp(p,0,1));}
+function move(el,x,y){el.style.left=x+'px'; el.style.top=y+'px';}
+
+let lastScene=-1, lastWord=-1;
+let boomT=null, tickTs=[];
+function wordText(w){return (w.text||'').replace(/[.,\u2014\u2013:;!?]/g,'').toLowerCase();}
+
+window.initTimeline=function(tl){
+  TL=tl;
+  TL.scenes.forEach(function(sc,i){
+    // precompute cue times
+    sc._cue={};
+    sc.words.forEach(function(w,wi){ if(wi===8||wi===7||wi===10||wi===18) sc._cue[wi]=w.start; });
+    if(i===3) boomT=sc.words[7]?sc.words[7].start:null;
+    if(i===4||i===5){ tickTs=[]; tl.sfx.forEach(function(c){ if(c.at>=sc.start&&c.at<sc.end&&c.name==='tick') tickTs.push(c.at); }); sc._ticks=tickTs; }
+  });
+  tryReady();
+};
+
+window.setTime=function(t){
+  if(!TL) return;
+  clockEl.textContent='MATCH CLOCK &nbsp;'+Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+  let active=-1;
+  TL.scenes.forEach(function(sc,i){
+    const pIn=clamp((t-sc.start)/0.30,0,1), pOut=clamp((sc.end-t)/0.20,0,1);
+    const op=Math.min(EASE(pIn),EASE(pOut));
+    const el=document.getElementById('scene-'+sc.id);
+    el.style.opacity=op;
+    el.style.transform='translateY('+(1-EASE(pIn))*50+'px) scale('+(0.96+0.04*EASE(pIn))+')';
+    if(t>=sc.start&&t<sc.end){ active=i; }
+  });
+  if(active<0){ cap.innerHTML=''; show(lt,0); if(lastScene>=0){ lastScene=-1; boomT=null; } drawGraph(-1,0); return; }
+  const sc=TL.scenes[active]; const lp=clamp((t-sc.start)/clamp(sc.end-sc.start,.01,60),0,1);
+  const ep=EASE(lp);
+  const S=SCENES[active];
+  scoreEl.style.color=''; scoreEl.style.textShadow=''; show(lt,0);
+  if(active!==lastScene){
+    lastScene=active; scoreEl.textContent=SCORES[active]; scoreEl.style.transform='translateX(-50%) scale(1.25)';
+  }
+  // score punch decays
+  const punchScore=1+0.25*Math.max(0,tri(clamp((t-(sc.start+0.15))/0.35,0,1)));
+  scoreEl.style.transform='translateX(-50%) scale('+punchScore+')';
+  // momentum graph
+  drawGraph(active,lp);
+  // captions karaoke
+  const words=sc.words; let wi=-1;
+  for(let k=0;k<words.length;k++){ if(t>=words[k].start&&t<words[k].end){wi=k;break;} }
+  if(wi<0&&t>=sc.end-.01) wi=words.length-1;
+  if(wi>=0){
+    if(wi!==lastWord){ lastWord=wi; applyKeyPunch(active,wi,t,words); }
+    const from=Math.floor(wi/3)*3;
+    const chunk=words.slice(from,Math.min(from+3,words.length));
+    cap.innerHTML=chunk.map(function(w,j){ return '<span class="w'+(from+j===wi?' on':'')+'" style="unicode-bidi:isolate">'+(w.text||'')+'</span>'; }).join(' ');
+  } else { cap.innerHTML=''; }
+  // per scene animation
+  if(active===0){
+    show(S.big,EASE(clamp((lp-0.15)/0.5,0,1))); S.big.style.transform='scale('+(1+0.18*ep)+')';
+    show(S.sub,EASE(clamp((lp-0.45)/0.5,0,1)));
+    show(S.line,EASE(clamp((lp-0.70)/0.4,0,1)));
+  } else if(active===1){
+    kb(S.img,S.imgCont,lp,1.05,8,6); S.big.textContent='VERSAILLES'; S.big.style.top='430px'; S.big.style.left='50%'; S.big.style.transform='translateX(-50%)'; show(S.big,EASE(clamp((lp-0.1)/0.4,0,1)));
+    S.sub.textContent='BREAD PRICE +'+Math.round(210*ep)+'%'; S.sub.style.top='1180px'; S.sub.style.left='50%'; S.sub.style.transform='translateX(-50%)'; show(S.sub,EASE(clamp((lp-0.2)/0.5,0,1)));
+    S.line.textContent='EMPTY TREASURY \u2014 THE CROWD IS HUNGRY AND FURIOUS'; S.line.style.top='1260px'; S.line.style.left='50%'; S.line.style.transform='translateX(-50%)'; S.line.style.textAlign='center'; show(S.line,EASE(clamp((lp-0.4)/0.5,0,1)));
+    ltMain.textContent='LOUIS XVI'; ltSub.textContent='THE FAVORITE \u00b7 VERSAILLES'; ltSub.style.color=PALS[1].acc; show(lt,EASE(clamp((lp-0.55)/0.4,0,1)));
+    show(S.credit,0);
+  } else if(active===2){
+    const kwPunch=1+0.14*Math.max(0,tri(clamp((t-(sc.words[18]?sc.words[18].start:sc.start))/0.45,0,1)));
+    S.big.style.transform='translateX(-50%) scale('+kwPunch+')';
+    show(S.big,EASE(clamp((lp-0.1)/0.4,0,1))); show(S.sub,EASE(clamp((lp-0.45)/0.5,0,1))); show(S.line,EASE(clamp((lp-0.7)/0.45,0,1)));
+    drawPitch(t,lp);
+  } else if(active===3){
+    kb(S.img,S.imgCont,lp,1.06,10,8); show(S.big,EASE(clamp((lp-0.2)/0.5,0,1))); S.big.style.transform='translateX(-50%) scale('+(1+0.15*ep)+')';
+    // boom flash
+    if(boomT){ const f=clamp(1-(t-boomT)/0.30,0,1); if(f>0) flash.style.opacity=f; else flash.style.opacity=0; }
+  } else if(active===4){
+    drawMap(t,lp);
+    show(S.big,EASE(clamp((lp-0.15)/0.4,0,1)));
+    S.sub.textContent='RIGHTS OF MAN \u00b7 '+Math.round(1789+ep*3); S.sub.style.top='790px'; S.sub.style.left='50%'; S.sub.style.transform='translateX(-50%)'; show(S.sub,EASE(clamp((lp-0.3)/0.5,0,1)));
+    S.line.textContent='MONARCHY ABOLISHED \u00b7 '+Math.round(1789+ep*3); S.line.style.top='1060px'; S.line.style.left='50%'; S.line.style.transform='translateX(-50%)'; S.line.style.textAlign='center'; show(S.line,EASE(clamp((lp-0.55)/0.5,0,1)));
+  } else if(active===5){
+    show(S.big,EASE(clamp((lp-0.1)/0.4,0,1)));
+    const bladeY=bladeSlam(t,sc._ticks||[]); blade.style.top=bladeY+'px';
+    rope.style.height=(bladeY-240)+'px';
+    const nameOp=clamp((t-(sc.start+1.2))/0.5,0,1);
+    S6names.style.opacity=EASE(clamp((t-(sc.start+2.0))/0.6,0,1));
+    ltMain.textContent='ROBESPIERRE'; ltSub.textContent='THE TERROR \u00b7 1793\u201394'; ltSub.style.color=PALS[5].acc; show(lt,EASE(clamp((lp-0.3)/0.5,0,1)));
+    scoreEl.style.color='#dc2626'; scoreEl.style.textShadow='0 0 30px rgba(220,38,38,.5)';
+  } else if(active===6){
+    kb(S.img,S.imgCont,lp,1.04,5,4); kb2(img2,lp,1.03,4,3);
+    show(S.big,EASE(clamp((lp-0.1)/0.4,0,1))); show(S.sub,EASE(clamp((lp-0.28)/0.5,0,1))); show(S.line,EASE(clamp((lp-0.55)/0.5,0,1)));
+    show(endTitle,EASE(clamp((lp-0.6)/0.45,0,1))); show(endLine,EASE(clamp((lp-0.75)/0.45,0,1)));
+    S.img2cont.style.opacity=EASE(clamp((lp-0.3)/0.5,0,1));
+  }
+};
+
+function kb(img,cont,lp,s,tx,ty){
+  const sc=1+(s-1)*lp; const s2=clamp(sc,.9,1.2);
+  img.style.transform='scale('+s2+') translate('+(-tx*lp)+'px,'+(-ty*lp)+'px)';
+  cont.style.opacity=EASE(clamp((lp-0.05)/0.9,0,1));
+}
+function kb2(img,lp,s,tx,ty){
+  const sc=1+(s-1)*lp; img.style.transform='scale('+clamp(sc,.9,1.2)+') translate('+(-tx*lp)+'px,'+(-ty*lp)+'px)';
+}
+function drawGraph(active,lp){
+  const g=document.querySelector('.graph');
+  bars.forEach(function(b,i){
+    const v=b.value; const startDelay=i*0.12; const p=EASE(clamp((lp-startDelay)/0.85,0,1));
+    b.el.style.height=(v/100*150*p)+'px';
+    b.el.style.background=i===active?PALS[active].acc:'#22d3ee';
+    b.ghost.style.height=(v/100*150)+'px';
+  });
+}
+function drawPitch(t,lp){
+  // pitch graphic: center line, locked gate left, dots right
+  let pitch=document.getElementById('pitchg'); if(!pitch){ pitch=document.createElement('div'); pitch.id='pitchg'; pitch.style.position='absolute'; pitch.style.left='200px'; pitch.style.top='1100px'; pitch.style.width='680px'; pitch.style.height='120px'; pitch.style.border='2px solid '+PALS[2].acc; pitch.style.borderRadius='16px'; SCENES[2].el.appendChild(pitch); }
+  const line=document.getElementById('pitchline'); if(!line){ const l=document.createElement('div'); l.id='pitchline'; l.style.position='absolute'; l.style.left='340px'; l.style.top='0'; l.style.width='2px'; l.style.height='120px'; l.style.background='rgba(255,255,255,.35)'; pitch.appendChild(l); }
+  const gate=document.getElementById('gate'); if(!gate){ const g=document.createElement('div'); g.id='gate'; g.style.position='absolute'; g.style.left='210px'; g.style.top='30px'; g.style.width='120px'; g.style.height='60px'; g.style.border='2px solid #dc2626'; g.style.color='#dc2626'; g.style.fontSize='14px'; g.style.fontWeight='800'; g.style.textAlign='center'; g.style.lineHeight='60px'; g.textContent='LOCKED OUT'; pitch.appendChild(g); }
+  let dots=document.getElementById('dots'); if(!dots){ dots=document.createElement('div'); dots.id='dots'; dots.style.position='absolute'; dots.style.left='500px'; dots.style.top='20px'; dots.style.width='170px'; dots.style.height='100px'; dots.style.display='flex'; dots.style.flexWrap='wrap'; dots.style.gap='10px'; pitch.appendChild(dots); }
+  const n=Math.min(12,Math.round(12*lp));
+  dots.innerHTML='';
+  for(let k=0;k<n;k++){ const c=document.createElement('div'); c.style.width='14px'; c.style.height='14px'; c.style.background='#fff'; c.style.borderRadius='50%'; c.style.opacity=EASE(clamp((lp-k*0.06)/0.5,0,1)); dots.appendChild(c); }
+}
+function drawMap(t,lp){
+  let map=document.getElementById('pmap');
+  if(!map){ map=document.createElement('div'); map.id='pmap'; map.style.position='absolute'; map.style.left='260px'; map.style.top='700px'; map.style.width='560px'; map.style.height='520px'; SCENES[4].el.insertBefore(map,SCENES[4].el.firstChild); }
+  const cx=280, cy=260;
+  let html='<svg width="560" height="520" style="display:block"><path d="M 60 260 Q 140 100 260 200 T 460 260" fill="none" stroke="'+PALS[4].acc+'" stroke-width="3" opacity=".55"/>';
+  const sites=[[110,210,'BASTILLE'],[260,140,'V\u00c9RSAILLES 12mi'],[420,300,'PLACE DE LA R\u00c9VOLUTION']];
+  sites.forEach(function(s){
+    const p=EASE(clamp((lp-sites.indexOf(s)*0.15)/0.8,0,1));
+    if(p<=0) return;
+    const o=Math.round(p*1000)/1000;
+    html+='<circle cx="'+s[0]+'" cy="'+s[1]+'" r="'+(6*p)+'" fill="#fff" opacity="'+o+'"/>';
+    html+='<text x="'+(s[0]+10)+'" y="'+(s[1]-10)+'" font-size="11" font-weight="800" fill="#fff" opacity="'+o+'" font-family="JetBrains Mono,monospace">'+s[2]+'</text>';
+  });
+  html+='</svg>';
+  map.innerHTML=html;
+}
+function bladeSlam(t,ticks){
+  let phase=0;
+  ticks.forEach(function(T){ const ph=clamp((t-T)/0.45,0,1); if(ph>phase) phase=ph; });
+  return 540+EASE(phase)*720;
+}
+function applyKeyPunch(i,wi,t,words){
+  // stored for scene-specific use via closure values checked in render loop
+}
+let imgPending=0;
+function imgDone(){ imgPending--; if(imgPending<=0){ready.imgs=true;tryReady();} }
+function imgOnLoad(){ this.style.opacity=1; imgDone(); }
+function imgOnErr(){
+  const p=this.parentNode; if(p){ const ph=document.createElement('div'); ph.style.position='absolute'; ph.style.inset='0'; ph.style.background='#e8b94b'; ph.style.color='#000'; ph.style.fontWeight='800'; ph.style.display='flex'; ph.style.alignItems='center'; ph.style.justifyContent='center'; ph.style.fontSize='16px'; ph.textContent='archival image unavailable \u2014 broadcast graphic'; p.replaceChild(ph,this); }
+  imgDone();
+}
+SCENES.forEach(function(s){
+  if(!s.img) return;
+  if(!s.img.src){ const p=s.img.parentNode; if(p) p.removeChild(s.img); return; }
+  imgPending++; s.img.onload=imgOnLoad; s.img.onerror=imgOnErr;
+});
+imgPending++; img2.onload=imgOnLoad; img2.onerror=imgOnErr;
+window.getStageDiagnostics=function(){return {mode:'2d',totalMeshes:0,assetStatus:{procedural_stage:'pure-2d'},props:[]};};
+
+document.fonts.ready.then(function(){ ready.fonts=true; tryReady(); });
+
+</script></body></html>
